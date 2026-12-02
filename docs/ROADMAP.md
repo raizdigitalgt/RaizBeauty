@@ -9,5 +9,7 @@
 7. **Fase 7** — Facturación FEL, marketing, fidelidad, membresías y tarjetas de regalo.
 8. **Fase 8** — Reportes, rendimiento, seguridad, validación integral y despliegue.
 
-Para la Fase 2, añade el catálogo de planes y el ciclo de suscripciones sobre la identidad de negocio existente. Prepara respaldos con restauración verificada y define límites, retención y políticas de soporte. Completa el envío transaccional, con entregas idempotentes, antes de automatizar comunicaciones comerciales.
+La Fase 2 incorpora el catálogo versionado, los contratos, los cobros y el control comercial. El informe registra las verificaciones y los puntos pendientes del entorno productivo. [Entrega de la Fase 2](FASE_2_ENTREGA.md)
+
+Para la Fase 3, aplica los permisos y entitlements existentes al catálogo operativo, los especialistas y los clientes. Valida la capacidad y el procedimiento de recuperación antes de incorporar datos reales.
 

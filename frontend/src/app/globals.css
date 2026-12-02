@@ -474,6 +474,108 @@ input[aria-invalid="true"] {
 .invitation-list li > div {
   min-width: 0;
 }
+.commercial-list {
+  min-width: 0;
+}
+.topbar-actions a:has(.notification-count) {
+  position: relative;
+}
+.notification-count {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 17px;
+  text-align: center;
+  padding: 1px 3px;
+  border-radius: 20px;
+  background: var(--primary);
+  color: #141416;
+  font-size: 0.65rem;
+}
+.commercial-table {
+  margin-top: 0.85rem;
+  overflow-x: auto;
+}
+.commercial-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+.commercial-table th {
+  text-align: left;
+  white-space: nowrap;
+  color: var(--muted);
+  background: var(--surface-alt);
+}
+.commercial-table th,
+.commercial-table td {
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.commercial-table td p {
+  max-width: 34ch;
+  overflow-wrap: anywhere;
+}
+.commercial-table td:last-child {
+  min-width: 5rem;
+}
+.commercial-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.commercial-stack {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+}
+.commercial-stack > .button {
+  justify-self: start;
+}
+.commercial-span {
+  grid-column: 1 / -1;
+}
+.commercial-message {
+  margin: 0.55rem 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.commercial-features {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.6rem;
+  padding: 0;
+}
+.commercial-features li {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.65rem;
+}
+.commercial-features span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.commercial-filters {
+  flex-wrap: wrap;
+}
+.commercial-filters label {
+  display: grid;
+  gap: 0.3rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.form-stack textarea {
+  width: 100%;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.65rem;
+  color: var(--text);
+  resize: vertical;
+}
 .skeleton-grid {
   display: grid;
   gap: 0.9rem;

@@ -28,7 +28,10 @@ export function destination(me: Me) {
     : me.area === "platform"
       ? "/superadmin"
       : me.area === "tenant" && me.tenant
-        ? "/app"
+        ? !me.permissions.includes("tenant.dashboard.view") &&
+          me.permissions.includes("tenant.subscription.view")
+          ? "/app/suscripcion"
+          : "/app"
         : "/cuenta";
 }
 

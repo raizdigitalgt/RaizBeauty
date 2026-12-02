@@ -67,9 +67,59 @@ export const platformNav: Group[] = [
   {
     title: "Comercial",
     items: [
-      { id: "planes", label: "Planes", icon: Tags },
-      { id: "suscripciones", label: "Suscripciones", icon: BookOpen },
-      { id: "pagos", label: "Pagos", icon: CreditCard },
+      {
+        id: "planes",
+        label: "Planes",
+        icon: Tags,
+        permission: "platform.plans.view",
+      },
+      {
+        id: "suscripciones",
+        label: "Suscripciones",
+        icon: BookOpen,
+        permission: "platform.subscriptions.view",
+      },
+      {
+        id: "cobros",
+        label: "Documentos de cobro",
+        icon: Receipt,
+        permission: "platform.billing.view",
+      },
+      {
+        id: "pagos",
+        label: "Pagos",
+        icon: CreditCard,
+        permission: "platform.payments.view",
+      },
+      {
+        id: "solicitudes",
+        label: "Solicitudes comerciales",
+        icon: ClipboardList,
+        permission: "platform.subscriptions.view",
+      },
+    ],
+  },
+  {
+    title: "Comunicaciones",
+    items: [
+      {
+        id: "notificaciones",
+        label: "Notificaciones",
+        icon: Bell,
+        permission: "platform.notifications.view",
+      },
+      {
+        id: "plantillas",
+        label: "Plantillas de correo",
+        icon: FileText,
+        permission: "platform.email_templates.manage",
+      },
+      {
+        id: "envios",
+        label: "Historial de envíos",
+        icon: Archive,
+        permission: "platform.email_templates.manage",
+      },
     ],
   },
   {
@@ -93,15 +143,52 @@ export const platformNav: Group[] = [
         icon: ClipboardList,
         permission: "platform.audit.view",
       },
-      { id: "notificaciones", label: "Notificaciones", icon: Bell },
+      {
+        id: "sesiones",
+        label: "Sesiones",
+        icon: ShieldCheck,
+        permission: "platform.sessions.revoke",
+      },
+    ],
+  },
+  {
+    title: "Soporte",
+    items: [
+      {
+        id: "soporte",
+        label: "Tickets",
+        icon: Headphones,
+        permission: "platform.support.view",
+      },
+      {
+        id: "reportes",
+        label: "Reportes",
+        icon: BarChart3,
+        permission: "platform.reports.view",
+      },
     ],
   },
   {
     title: "Sistema",
     items: [
-      { id: "soporte", label: "Soporte técnico", icon: Headphones },
-      { id: "respaldos", label: "Respaldos", icon: DatabaseBackup },
-      { id: "configuracion", label: "Configuración", icon: Settings2 },
+      {
+        id: "respaldos",
+        label: "Respaldos",
+        icon: DatabaseBackup,
+        permission: "platform.backups.view",
+      },
+      {
+        id: "configuracion",
+        label: "Configuración",
+        icon: Settings2,
+        permission: "platform.settings.manage",
+      },
+      {
+        id: "estado",
+        label: "Estado del sistema",
+        icon: ClipboardList,
+        permission: "platform.settings.manage",
+      },
     ],
   },
 ];
@@ -195,8 +282,24 @@ export const tenantNav: Group[] = [
         icon: Sparkles,
         permission: "tenant.settings.view",
       },
-      { id: "suscripcion", label: "Suscripción", icon: Archive },
-      { id: "soporte", label: "Soporte", icon: Headphones },
+      {
+        id: "suscripcion",
+        label: "Suscripción",
+        icon: Archive,
+        permission: "tenant.subscription.view",
+      },
+      {
+        id: "soporte",
+        label: "Soporte",
+        icon: Headphones,
+        permission: "tenant.support.view",
+      },
+      {
+        id: "notificaciones",
+        label: "Notificaciones",
+        icon: Bell,
+        permission: "tenant.notifications.view",
+      },
     ],
   },
 ];

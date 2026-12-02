@@ -24,6 +24,10 @@ class EmailVerificationToken(Base, UserToken):
     __tablename__ = "email_verification_tokens"
 
 
+class PlatformActivationToken(Base, UserToken):
+    __tablename__ = "platform_activation_tokens"
+
+
 class UserInvitation(Base, OneTimeToken):
     __tablename__ = "user_invitations"
     __table_args__ = (

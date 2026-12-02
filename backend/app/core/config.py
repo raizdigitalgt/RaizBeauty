@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_username: str = ""
     smtp_password: SecretStr = SecretStr("")
+    smtp_allowed_hosts: str = ""
+    backup_dir: Path = Path.home() / ".raizbeauty" / "backups"
     invitation_ttl_hours: int = Field(default=72, ge=1, le=720)
     test_mailbox: Path | None = None
 

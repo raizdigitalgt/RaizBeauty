@@ -37,6 +37,7 @@ from app.modules.auth.service import (
     throttle,
     verify_factor,
 )
+from app.modules.commercial.service import ensure_slot
 from app.modules.roles.policy import platform_mfa_required
 from app.modules.users.models import User
 
@@ -147,6 +148,7 @@ def invitation_info(body: Token, request: Request, db: DB):
 def accept_invitation(body: InvitationAcceptance, request: Request, db: DB):
     throttle(db, "invitation", source(request), 25, commit=True)
     row, tenant, member, user = valid_invitation(db, body.token, lock=True)
+    ensure_slot(db, tenant.id, "users", exclude_member=member.id)
     if user.verified_at:
         if not check_password(user.password_hash, body.password):
             raise HTTPException(400, "Usa la contraseña de tu cuenta existente.")

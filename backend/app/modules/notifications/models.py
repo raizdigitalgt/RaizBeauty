@@ -1,7 +1,9 @@
+from datetime import datetime
+
 from sqlalchemy import ForeignKey, ForeignKeyConstraint, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.database.base import Base, Entity
+from app.database.base import Base, Entity, UTCDateTime
 
 
 class Notification(Base, Entity):
@@ -17,3 +19,7 @@ class Notification(Base, Entity):
     title: Mapped[str] = mapped_column(String(120))
     body: Mapped[str] = mapped_column(String(400))
     read: Mapped[bool] = mapped_column(default=False)
+    kind: Mapped[str] = mapped_column(String(16), default="SYSTEM", server_default="SYSTEM")
+    priority: Mapped[str] = mapped_column(String(8), default="NORMAL", server_default="NORMAL")
+    link: Mapped[str | None] = mapped_column(String(100))
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import EmailStr, HttpUrl, StringConstraints, field_validator, model_validator
 
+from app.modules.commercial.schemas import Assignment
 from app.shared.api import Input
 
 Name = Annotated[str, StringConstraints(min_length=2, max_length=120)]
@@ -88,6 +89,7 @@ class TenantCreate(PlatformProfile):
     owner_email: EmailStr
     owner_name: Name
     activate: bool = True
+    subscription: Assignment | None = None
 
 
 class BranchPatch(Patch):

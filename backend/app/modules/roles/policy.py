@@ -17,6 +17,33 @@ PLATFORM = {
     "platform.users.manage",
     "platform.roles.view",
     "platform.audit.view",
+    "platform.plans.view",
+    "platform.plans.manage",
+    "platform.plans.publish",
+    "platform.subscriptions.view",
+    "platform.subscriptions.manage",
+    "platform.billing.view",
+    "platform.billing.manage",
+    "platform.payments.view",
+    "platform.payments.create",
+    "platform.payments.confirm",
+    "platform.payments.void",
+    "platform.payments.refund",
+    "platform.notifications.view",
+    "platform.notifications.manage",
+    "platform.smtp.manage",
+    "platform.smtp.test",
+    "platform.email_templates.manage",
+    "platform.support.view",
+    "platform.support.manage",
+    "platform.reports.view",
+    "platform.reports.export",
+    "platform.backups.view",
+    "platform.backups.create",
+    "platform.backups.download",
+    "platform.backups.restore",
+    "platform.settings.manage",
+    "platform.sessions.revoke",
 }
 TENANT = {
     "tenant.dashboard.view",
@@ -31,8 +58,17 @@ TENANT = {
     "tenant.branches.view",
     "tenant.branches.manage",
     "tenant.audit.view",
+    "tenant.subscription.view",
+    "tenant.subscription.request_change",
+    "tenant.billing.view",
+    "tenant.payments.view",
+    "tenant.payments.submit_proof",
+    "tenant.support.create",
+    "tenant.support.view",
+    "tenant.support.reply",
+    "tenant.notifications.view",
 }
-DASHBOARD = {"tenant.dashboard.view", "tenant.branches.view"}
+DASHBOARD = {"tenant.dashboard.view", "tenant.branches.view", "tenant.notifications.view"}
 TENANT_ROLES = {
     "OWNER": ("Propietario", TENANT),
     "ADMIN": ("Administrador", TENANT),
@@ -46,8 +82,29 @@ TENANT_ROLES = {
 }
 PLATFORM_ROLES = {
     "SUPER_ADMIN": ("Superadministrador", PLATFORM),
-    "PLATFORM_ADMIN": ("Administrador de plataforma", PLATFORM - {"platform.users.manage"}),
-    "PLATFORM_SUPPORT": ("Soporte de plataforma", {"platform.dashboard.view"}),
+    "PLATFORM_ADMIN": (
+        "Administrador de plataforma",
+        PLATFORM
+        - {
+            "platform.users.manage",
+            "platform.sessions.revoke",
+            "platform.backups.download",
+            "platform.backups.restore",
+            "platform.smtp.manage",
+            "platform.smtp.test",
+            "platform.settings.manage",
+            "platform.payments.refund",
+        },
+    ),
+    "PLATFORM_SUPPORT": (
+        "Soporte de plataforma",
+        {
+            "platform.dashboard.view",
+            "platform.notifications.view",
+            "platform.support.view",
+            "platform.support.manage",
+        },
+    ),
 }
 
 

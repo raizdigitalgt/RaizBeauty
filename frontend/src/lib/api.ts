@@ -96,5 +96,6 @@ export type Me = {
   branches: (Choice & { timezone: string })[];
   branch_id: string | null;
   permissions: string[];
+  commercial_state?: string | null;
   roles: string[];
 };

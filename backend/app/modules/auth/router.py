@@ -18,6 +18,7 @@ from app.modules.auth.service import (
     throttle,
     verify_factor,
 )
+from app.modules.commercial.service import visible_permissions
 from app.modules.roles.policy import (
     member_roles,
     platform_mfa_required,
@@ -61,6 +62,7 @@ def profile(db, account):
     branches = []
     membership_roles = []
     permissions = set()
+    commercial_state = None
     if session.area == "platform" and (mfa or not mfa_required):
         permissions = role_permissions(db, [role.id for role in roles], "PLATFORM")
     if tenant:
@@ -72,6 +74,7 @@ def profile(db, account):
         )
         membership_roles = member_roles(db, membership)
         permissions = role_permissions(db, [role.id for role in membership_roles], "TENANT")
+        permissions, commercial_state = visible_permissions(db, tenant.id, permissions)
         branches = available_branches(db, membership)
     return {
         "user": {"id": user.id, "name": user.name, "username": user.username, "email": user.email},
@@ -95,6 +98,7 @@ def profile(db, account):
         ],
         "branch_id": session.branch_id,
         "permissions": sorted(permissions),
+        "commercial_state": commercial_state,
         "roles": [
             role.name for role in (roles if session.area == "platform" else membership_roles)
         ],

@@ -25,6 +25,11 @@ const definitions = {
     "Crea una contraseña de 12 a 128 caracteres para activar tu cuenta.",
     "/auth/accept-invitation",
   ],
+  "activar-plataforma": [
+    "Aceptar invitación de plataforma",
+    "Crea una contraseña de 12 a 128 caracteres para activar tu cuenta.",
+    "/auth/accept-platform-invitation",
+  ],
   verificar: [
     "Verificar correo",
     "Confirma tu dirección de correo electrónico.",
@@ -58,7 +63,11 @@ export function AccountLink({ kind }: { kind: LinkKind }) {
   );
   const [title, instruction, endpoint] = definitions[kind];
   const isEmail = kind === "recuperar" || kind === "solicitar-verificacion";
-  const isInvitation = kind === "invitacion";
+  const isInvitation = kind === "invitacion" || kind === "activar-plataforma";
+  const previewEndpoint =
+    kind === "activar-plataforma"
+      ? "/auth/platform-invitation-info"
+      : "/auth/invitation-info";
   const password = kind === "restablecer" || isInvitation;
   const schema = z
     .object({
@@ -88,7 +97,7 @@ export function AccountLink({ kind }: { kind: LinkKind }) {
     if (!isInvitation || !token || done) return;
     const controller = new AbortController();
     api<InvitationInfo>(
-      "/auth/invitation-info",
+      previewEndpoint,
       {
         method: "POST",
         body: JSON.stringify({ token }),
@@ -104,7 +113,7 @@ export function AccountLink({ kind }: { kind: LinkKind }) {
           setPreview({ token, error: message(err) });
       });
     return () => controller.abort();
-  }, [isInvitation, token, done]);
+  }, [isInvitation, token, done, previewEndpoint]);
 
   async function submit({ value, confirmation }: z.infer<typeof schema>) {
     setError("");

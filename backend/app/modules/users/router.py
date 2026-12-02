@@ -13,6 +13,7 @@ from app.modules.auth.invitations import (
     cancel_invites,
     new_invitation,
 )
+from app.modules.commercial.service import ensure_slot
 from app.modules.roles.models import MembershipRole, Role
 from app.modules.roles.policy import member_roles, role_permissions
 from app.modules.roles.router import can_grant
@@ -127,6 +128,7 @@ def invite_user(
     roles = {str(role) for role in body.role_ids}
     branches = {str(branch) for branch in body.branch_ids}
     validate_assignment(db, context, roles, branches, body.all_branches)
+    ensure_slot(db, context.id, "users")
     member, row, token = invite(
         db, context.id, body.name, body.email, context.identity.user.id, roles, body.all_branches
     )
@@ -152,6 +154,7 @@ def reinvite(
     manageable(db, context, member_roles(db, member))
     if member.active:
         raise HTTPException(409, "La membresía ya está activa.")
+    ensure_slot(db, context.id, "users", exclude_member=member.id)
     row, token = new_invitation(db, member, context.identity.user.id)
     audit(
         db,
@@ -187,6 +190,8 @@ def patch_user(
         raise HTTPException(403, "No tienes permiso para cambiar el estado de la membresía.")
     if body.active is True and member.accepted_at is None:
         raise HTTPException(409, "La persona invitada debe aceptar la invitación primero.")
+    if body.active is True and not member.active:
+        ensure_slot(db, context.id, "users", exclude_member=member.id)
     roles = {str(role) for role in body.role_ids} if body.role_ids is not None else None
     branches = {str(branch) for branch in body.branch_ids} if body.branch_ids is not None else None
     all_branches = member.all_branches if body.all_branches is None else body.all_branches

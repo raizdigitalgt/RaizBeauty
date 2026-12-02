@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { cycles } from "@/features/commercial/plans";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/common";
@@ -102,6 +103,28 @@ export function Editor({
   const [allBranches, setAllBranches] = useState(row?.all_branches ?? false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [planVersion, setPlanVersion] = useState("");
+  const commercial =
+    edit.kind === "new-tenant" &&
+    me.permissions.includes("platform.subscriptions.manage");
+  const plans = useQuery({
+    queryKey: [scope, "onboarding-plans"],
+    enabled: commercial,
+    queryFn: () =>
+      workspaceApi<
+        Page<{
+          id: string;
+          name: string;
+          state: string;
+          current_version: { id: string; prices_minor: Record<string, number> };
+        }>
+      >(scope, "/platform/plans?size=100"),
+  });
+  const options =
+    plans.data?.items.filter((plan) => plan.state === "ACTIVE") ?? [];
+  const currentPlan = options.find(
+    (plan) => plan.current_version.id === planVersion,
+  );
   const roles = useQuery({
     queryKey: [scope, "role-options"],
     enabled: membership && me.permissions.includes("tenant.roles.view"),
@@ -151,6 +174,13 @@ export function Editor({
       values.branch_ids = allBranches ? [] : data.getAll("branches");
     }
     if (role) values.permissions = data.getAll("permissions");
+    if (commercial && planVersion)
+      values.subscription = {
+        version_id: planVersion,
+        cycle: data.get("subscription-cycle"),
+        trial: data.has("subscription-trial"),
+        automatic: data.has("subscription-automatic"),
+      };
     setBusy(true);
     setError("");
     try {
@@ -184,6 +214,53 @@ export function Editor({
       onOpenChange={(open) => !open && !busy && onClose()}
     >
       <form className="form-stack" onSubmit={submit}>
+        {commercial && (
+          <fieldset>
+            <legend>Asignación comercial</legend>
+            <label>
+              Plan inicial
+              <select
+                value={planVersion}
+                onChange={(event) => setPlanVersion(event.target.value)}
+              >
+                <option value="">Asignar más adelante</option>
+                {options.map((plan) => (
+                  <option key={plan.id} value={plan.current_version.id}>
+                    {plan.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {currentPlan && (
+              <div className="form-grid" key={planVersion}>
+                <label>
+                  Ciclo
+                  <select name="subscription-cycle" required>
+                    {cycles
+                      .filter(
+                        (cycle) =>
+                          cycle.value in
+                          currentPlan.current_version.prices_minor,
+                      )
+                      .map((cycle) => (
+                        <option key={cycle.value} value={cycle.value}>
+                          {cycle.label}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="check-row">
+                  <input type="checkbox" name="subscription-trial" /> Iniciar
+                  período de prueba
+                </label>
+                <label className="check-row">
+                  <input type="checkbox" name="subscription-automatic" />{" "}
+                  Generar cobros de renovación automáticamente
+                </label>
+              </div>
+            )}
+          </fieldset>
+        )}
         <div className="form-grid">
           {selectedFields.map((field) => (
             <FieldControl key={field.key} field={field} row={row} />

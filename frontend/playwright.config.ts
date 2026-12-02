@@ -34,6 +34,7 @@ export default defineConfig({
         APP_ORIGIN: "http://localhost:3101",
         RAIZ_E2E_PASSWORD: password,
         TEST_MAILBOX: "var/e2e-mail/" + runId,
+        BACKUP_DIR: "var/e2e-backups/" + runId,
       },
     },
     {
@@ -42,6 +43,7 @@ export default defineConfig({
       url: "http://localhost:3101/acceso",
       env: {
         API_BASE_URL: "http://127.0.0.1:8101",
+        RAIZ_E2E_DIST: "1",
         NEXT_TELEMETRY_DISABLED: "1",
       },
     },

@@ -9,6 +9,7 @@ export default defineConfig([
   hooks.configs.flat.recommended,
   globalIgnores([
     ".next/**",
+    ".next-playwright/**",
     "next-env.d.ts",
     "playwright-report/**",
     "test-results/**",

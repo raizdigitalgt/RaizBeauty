@@ -10,9 +10,18 @@ from app.database import models  # noqa: F401
 from app.dependencies.access import DB
 from app.modules.auth import account
 from app.modules.auth import router as auth
+from app.modules.backups import router as backups
+from app.modules.billing import router as billing
+from app.modules.commercial import router as commercial
+from app.modules.communications import router as communications
+from app.modules.notifications import router as notifications
+from app.modules.reports import router as reports
 from app.modules.roles import router as roles
+from app.modules.settings import router as platform_settings
+from app.modules.support import router as support
 from app.modules.tenants import platform
 from app.modules.tenants import router as tenant
+from app.modules.users import platform as platform_users
 from app.modules.users import router as users
 
 
@@ -24,7 +33,7 @@ def create_app():
     config = settings()
     application = FastAPI(
         title="Raíz Beauty",
-        version="1.0",
+        version="2.0",
         docs_url=None if config.secure else "/docs",
         redoc_url=None if config.secure else "/redoc",
     )
@@ -32,7 +41,7 @@ def create_app():
         CORSMiddleware,
         allow_origins=[config.app_origin],
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["Content-Type", "X-Raiz-Request", "X-Raiz-Workspace"],
     )
 
@@ -90,8 +99,22 @@ def create_app():
         platform.router,
         tenant.router,
         users.router,
+        platform_users.platform,
+        platform_users.auth,
         roles.router,
         tenant.public,
+        commercial.platform,
+        commercial.tenant,
+        billing.platform,
+        billing.tenant,
+        communications.router,
+        notifications.platform,
+        notifications.tenant,
+        support.platform,
+        support.tenant,
+        backups.router,
+        reports.router,
+        platform_settings.router,
     ):
         application.include_router(router, prefix="/api/v1")
     return application

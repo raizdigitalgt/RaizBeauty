@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
+  distDir: process.env.RAIZ_E2E_DIST === "1" ? ".next-playwright" : ".next",
   poweredByHeader: false,
   devIndicators: false,
   output: "standalone",

@@ -5,6 +5,7 @@ const actions = [
   "recuperar",
   "restablecer",
   "invitacion",
+  "activar-plataforma",
   "verificar",
   "solicitar-verificacion",
 ];

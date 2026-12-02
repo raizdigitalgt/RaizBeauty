@@ -10,6 +10,7 @@ from app.core.security import decode_access
 from app.database.base import utcnow
 from app.database.connection import get_db, get_write_db
 from app.modules.auth.models import UserMFA
+from app.modules.commercial.service import enforce_operation
 from app.modules.roles.policy import (
     member_roles,
     platform_mfa_required,
@@ -157,9 +158,10 @@ def tenant_context(request: Request, db: DB, account: Account) -> TenantContext:
 
 
 def require_tenant(permission: str):
-    def guard(context: Annotated[TenantContext, Depends(tenant_context)]):
+    def guard(db: DB, context: Annotated[TenantContext, Depends(tenant_context)]):
         if permission not in context.permissions:
             raise HTTPException(403, "No tienes permiso para esta operación.")
+        enforce_operation(db, context.id, permission)
         return context
 
     return Depends(guard)

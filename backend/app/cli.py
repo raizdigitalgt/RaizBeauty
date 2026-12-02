@@ -13,6 +13,9 @@ from app.database import models  # noqa: F401
 from app.database.base import utcnow
 from app.database.connection import engine
 from app.modules.audit.service import audit
+from app.modules.commercial.catalog import seed_commercial
+from app.modules.commercial.demo import seed_demo_commercial
+from app.modules.communications.service import seed_templates
 from app.modules.roles.models import MembershipRole, PlatformUserRole, Role
 from app.modules.roles.policy import seed_catalog
 from app.modules.settings.models import PlatformSettings
@@ -23,6 +26,10 @@ from app.modules.users.models import User
 
 def catalog(db):
     seed_catalog(db)
+    for tenant_id in db.scalars(select(Tenant.id)):
+        seed_catalog(db, tenant_id)
+    seed_commercial(db)
+    seed_templates(db)
     if not db.scalar(select(PlatformSettings.id).where(PlatformSettings.key == "defaults")):
         db.add(
             PlatformSettings(
@@ -153,8 +160,33 @@ def print_demo_accounts(accounts):
 
 def main():
     parser = argparse.ArgumentParser(description="Administración local de Raíz Beauty")
-    parser.add_argument("command", choices=["seed", "demo", "create-superadmin", "init-env"])
+    parser.add_argument(
+        "command", choices=["seed", "demo", "create-superadmin", "init-env", "restore-backup"]
+    )
+    parser.add_argument("--id")
+    parser.add_argument("--output")
     args = parser.parse_args()
+    if args.command == "restore-backup":
+        from uuid import UUID
+
+        from app.modules.backups.models import BackupRecord, RestoreLog
+        from app.modules.backups.service import restore_isolated
+
+        try:
+            identifier = str(UUID(args.id or ""))
+        except ValueError:
+            parser.error("Indica un identificador de respaldo válido.")
+        if not args.output:
+            parser.error("Indica una carpeta de salida aislada con --output.")
+        with Session(engine().execution_options(write=True)) as db, db.begin():
+            row = db.get(BackupRecord, identifier)
+            if row is None:
+                parser.error("Respaldo no encontrado.")
+            restore_isolated(row, args.output)
+            db.add(RestoreLog(backup_id=identifier, disposition="ISOLATED"))
+            audit(db, None, "platform.backup_restored_isolated", "backup", record=identifier)
+        print("Restauración aislada verificada.")
+        return
     if args.command == "init-env":
         from app.core.config import ROOT
 
@@ -193,6 +225,7 @@ def main():
         catalog(db)
         if args.command == "demo":
             demo(db, password)
+            seed_demo_commercial(db)
             accounts = demo_accounts(db)
         if args.command == "create-superadmin":
             create_superadmin(db, email, username, name, password)

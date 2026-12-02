@@ -7,7 +7,9 @@ from sqlalchemy import or_, select
 from app.dependencies.access import DB, available_branches, require_tenant
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import audit, event_view, events
+from app.modules.commercial.service import ensure_slot
 from app.modules.notifications.models import Notification
+from app.modules.notifications.router import own_notifications
 from app.modules.tenants.models import Branch, Tenant, TenantSettings
 from app.modules.tenants.schemas import BranchCreate, BranchPatch, Branding, Profile
 from app.modules.tenants.service import branch_view, change, count, fields, tenant_view
@@ -105,6 +107,8 @@ def create_branch(
     if not context.membership.all_branches:
         raise HTTPException(403, "Esta operación requiere acceso a todas las sucursales.")
     values = body.model_dump(exclude_unset=True)
+    if values.get("active", True):
+        ensure_slot(db, context.id, "branches")
     values.setdefault("timezone", context.tenant.timezone)
     row = Branch(tenant_id=context.id, **values)
     db.add(row)
@@ -141,6 +145,8 @@ def patch_branch(
         and count(db, Branch, Branch.tenant_id == context.id, Branch.active.is_(True)) <= 1
     ):
         raise HTTPException(409, "El negocio debe conservar una sucursal operativa.")
+    if body.active is True and not row.active:
+        ensure_slot(db, context.id, "branches")
     change(row, body.model_dump(exclude_unset=True))
     if body.active is False and context.identity.session.branch_id == row.id:
         remaining = available_branches(db, context.membership)
@@ -171,12 +177,15 @@ def audit_list(db: DB, page: Pagination, context=require_tenant("tenant.audit.vi
 
 
 @router.get("/notifications")
-def notifications(db: DB, page: Pagination, context=require_tenant("tenant.dashboard.view")):
-    statement = context.query(Notification).where(Notification.user_id == context.identity.user.id)
+def notifications(db: DB, page: Pagination, context=require_tenant("tenant.notifications.view")):
+    statement = own_notifications(context)
     return page.run(
         db,
         statement.order_by(Notification.created_at.desc(), Notification.id),
-        lambda row: fields(row, ("id", "title", "body", "read", "created_at")),
+        lambda row: fields(
+            row,
+            ("id", "title", "body", "read", "created_at", "kind", "priority", "link", "expires_at"),
+        ),
     )
 
 

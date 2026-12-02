@@ -3,6 +3,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Search } from "lucide-react";
 import Link from "next/link";
+import Image from "next/image";
+import { Badge } from "@/features/commercial/ui";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -68,6 +70,7 @@ export function Module({
   const can = (key: string) => me.permissions.includes(area + "." + key);
   const [term, setTerm] = useState("");
   const [filter, setFilter] = useState("");
+  const [advanced, setAdvanced] = useState<Record<string, string>>({});
   const [page, setPage] = useState(1);
   const [edit, setEdit] = useState<Edit | null>(() => {
     if (initialCreate && can("tenants.create")) {
@@ -85,6 +88,19 @@ export function Module({
   const params = new URLSearchParams({ page: String(page) });
   if (term.trim()) params.set("q", term.trim());
   if (filter) params.set("status", filter);
+  Object.entries(advanced).forEach(([key, value]) => {
+    if (value.trim()) params.set(key, value.trim());
+  });
+  const planOptions = useQuery({
+    queryKey: [scope, "business-plan-options"],
+    enabled: route === "negocios" && can("plans.view"),
+    queryFn: () => workspaceApi<Page<Row>>(scope, "/platform/plans?size=100"),
+  });
+
+  const updateFilter = (key: string, value: string) => {
+    setAdvanced({ ...advanced, [key]: value });
+    setPage(1);
+  };
   const result = useQuery({
     queryKey: [scope, route, params.toString()],
     queryFn: () =>
@@ -339,6 +355,95 @@ export function Module({
           )}
         </div>
       )}
+      {route === "negocios" && (
+        <details className="panel padded commercial-stack">
+          <summary>Filtros avanzados</summary>
+          <div className="toolbar commercial-filters">
+            <label>
+              Tipo de negocio
+              <select
+                value={advanced.business_type ?? ""}
+                onChange={(event) =>
+                  updateFilter("business_type", event.target.value)
+                }
+              >
+                <option value="">Todos</option>
+                {Object.entries(kinds).map(([key, value]) => (
+                  <option key={key} value={key}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Plan
+              <select
+                value={advanced.plan_id ?? ""}
+                onChange={(event) =>
+                  updateFilter("plan_id", event.target.value)
+                }
+              >
+                <option value="">Todos</option>
+                {planOptions.data?.items.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Estado comercial
+              <select
+                value={advanced.subscription_state ?? ""}
+                onChange={(event) =>
+                  updateFilter("subscription_state", event.target.value)
+                }
+              >
+                <option value="">Todos</option>
+                {Object.entries({
+                  UNASSIGNED: "Sin asignar",
+                  TRIALING: "En prueba",
+                  ACTIVE: "Activa",
+                  GRACE_PERIOD: "En gracia",
+                  PAST_DUE: "Vencida",
+                  EXPIRED: "Expirada",
+                  SUSPENDED: "Suspendida",
+                  CANCELLED: "Cancelada",
+                }).map(([key, value]) => (
+                  <option key={key} value={key}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {[
+              ["department", "Departamento"],
+              ["municipality", "Municipio"],
+              ["registered_after", "Registro desde", "date"],
+              ["expires_before", "Vence hasta", "date"],
+            ].map(([key, label, type]) => (
+              <label key={key}>
+                {label}
+                <input
+                  type={type ?? "text"}
+                  maxLength={120}
+                  value={advanced[key] ?? ""}
+                  onChange={(event) => updateFilter(key, event.target.value)}
+                />
+              </label>
+            ))}
+            <Button
+              variant="outline"
+              onClick={() => {
+                setAdvanced({});
+                setPage(1);
+              }}
+            >
+              Limpiar filtros
+            </Button>
+          </div>
+        </details>
+      )}
       {result.isPending ? (
         <Skeleton />
       ) : result.isError ? (
@@ -368,6 +473,16 @@ export function Module({
             {rows.items.map((row) => (
               <li key={row.id}>
                 <div>
+                  {route === "negocios" && typeof row.logo_url === "string" && (
+                    <Image
+                      src={row.logo_url}
+                      alt=""
+                      width={28}
+                      height={28}
+                      unoptimized
+                      referrerPolicy="no-referrer"
+                    />
+                  )}
                   <strong>
                     {row.name ??
                       (row.action
@@ -380,6 +495,18 @@ export function Module({
                       row.code,
                       row.tenant_name,
                       row.business_type && kinds[String(row.business_type)],
+                      route === "negocios" &&
+                        [
+                          row.phone,
+                          row.owner_name,
+                          row.plan_name ?? "Sin plan",
+                          row.due_at &&
+                            "Vence " + formatDate(String(row.due_at)),
+                          String(row.users_count) + " usuarios",
+                          String(row.branches_count) + " sucursales",
+                        ]
+                          .filter(Boolean)
+                          .join(" · "),
                       row.is_primary && "Principal",
                       row.is_demo && "Demostración",
                       row.is_primary === false && "Sucursal",
@@ -394,6 +521,9 @@ export function Module({
                       .join(" · ")}
                   </small>
                 </div>
+                {route === "negocios" && (
+                  <Badge value={row.subscription_state} />
+                )}
                 {row.status ? (
                   <Status value={row.status} />
                 ) : (
@@ -447,7 +577,9 @@ export function Module({
         <GeneratedInvitationDialog
           title="Negocio registrado"
           invitation={registered.invitation}
-          detailsHref={"/superadmin/negocios/" + registered.id}
+          detailsHref={
+            "/superadmin/negocios/" + registered.id + "/invitaciones"
+          }
           onClose={() => {
             setRegistered(null);
             if (initialCreate)

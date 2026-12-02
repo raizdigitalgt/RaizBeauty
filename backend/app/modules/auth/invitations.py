@@ -9,7 +9,9 @@ from app.core.security import digest
 from app.database.base import utcnow
 from app.modules.auth.delivery import DeliveryStatus
 from app.modules.auth.models import UserInvitation
+from app.modules.communications.service import smtp_available
 from app.modules.roles.policy import member_roles
+from app.modules.settings.models import PlatformSettings
 from app.modules.tenants.models import Tenant, TenantMembership
 from app.modules.users.models import User
 
@@ -35,14 +37,16 @@ def cancel_invites(db, tenant_id, member_id):
 def new_invitation(db, member, actor_id):
     cancel_invites(db, member.tenant_id, member.id)
     raw = token_urlsafe(32)
+    security = db.scalar(select(PlatformSettings).where(PlatformSettings.key == "security"))
+    ttl = security.value["invitation_hours"] if security else settings().invitation_ttl_hours
     row = UserInvitation(
         digest=digest(raw),
         tenant_id=member.tenant_id,
         membership_id=member.id,
         invited_by=actor_id,
-        expires_at=utcnow() + timedelta(hours=settings().invitation_ttl_hours),
+        expires_at=utcnow() + timedelta(hours=ttl),
         delivery_status=DeliveryStatus.NOT_REQUESTED
-        if settings().smtp_available
+        if smtp_available(db)
         else DeliveryStatus.NOT_CONFIGURED,
     )
     db.add(row)

@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 import uvicorn
 from alembic.config import Config
@@ -41,7 +42,11 @@ def main():
                 role_id=get_role(db, tenant.id, "ADMIN").id,
             )
         )
-    uvicorn.run("app.main:app", host="127.0.0.1", port=8101, access_log=False)
+    with (
+        patch("app.modules.communications.router.resolve_host", return_value="203.0.113.10"),
+        patch("app.modules.communications.router.send_configured"),
+    ):
+        uvicorn.run("app.main:app", host="127.0.0.1", port=8101, access_log=False)
 
 
 if __name__ == "__main__":

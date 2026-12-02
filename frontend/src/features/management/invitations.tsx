@@ -4,6 +4,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Link2, Mail, ShieldX } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
+import { NotificationsPanel } from "@/features/commercial/administration";
+import { PlatformBilling } from "@/features/commercial/billing";
+import { PlatformSubscriptions } from "@/features/commercial/subscriptions";
+import { SupportPanel } from "@/features/commercial/support";
+import {
+  ListScreen,
+  date,
+  string,
+  useResource,
+  type Data,
+} from "@/features/commercial/ui";
 import { toast } from "sonner";
 import { Empty, Skeleton, Spinner, Status } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -11,7 +22,8 @@ import { Dialog } from "@/components/ui/dialog";
 import { api, message, write, type Page } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 
-type DeliveryStatus = "UNKNOWN" | "NOT_CONFIGURED" | "NOT_REQUESTED" | "SENT";
+type DeliveryStatus =
+  "UNKNOWN" | "NOT_CONFIGURED" | "NOT_REQUESTED" | "SENT" | "FAILED";
 type Invitation = {
   id: string;
   email: string;
@@ -37,11 +49,14 @@ const deliveryLabels = {
   NOT_CONFIGURED: "SMTP sin configurar",
   NOT_REQUESTED: "Envío no solicitado",
   SENT: "Enviado por SMTP",
+  FAILED: "Falló el envío",
 };
 const generatedMessages = {
   NOT_CONFIGURED:
     "Invitación generada correctamente. El servicio de correo electrónico no está configurado. Puedes copiar el enlace y compartirlo directamente con el propietario.",
   SENT: "Invitación generada correctamente. El servidor de correo aceptó el envío al propietario.",
+  FAILED:
+    "El servidor SMTP no aceptó el envío. Puedes copiar el enlace y compartirlo con el propietario.",
   NOT_REQUESTED:
     "Invitación generada correctamente. Copia el enlace para compartirlo con el propietario.",
   UNKNOWN:
@@ -298,15 +313,39 @@ function InvitationSection({ endpoint }: { endpoint: string }) {
 export function BusinessDetails({
   id,
   manageInvitations,
+  permissions,
+  initialTab,
 }: {
   id: string;
   manageInvitations: boolean;
+  permissions: string[];
+  initialTab: string;
 }) {
+  const [tab, setTab] = useState(initialTab);
   const endpoint = "/platform/tenants/" + id;
+  const can = (permission: string) =>
+    permissions.includes("platform." + permission);
+  const tabs = [
+    ["Información general", "tenants.view"],
+    ["Suscripción", "subscriptions.view"],
+    ["Pagos", "payments.view"],
+    ["Usuarios", "users.manage"],
+    ["Sucursales", "tenants.view"],
+    ["Invitaciones", "tenants.create"],
+    ["Configuración", "tenants.view"],
+    ["Notificaciones", "notifications.manage"],
+    ["Soporte", "support.view"],
+    ["Auditoría", "audit.view"],
+  ];
+  const configuration = useResource<Data>(
+    "platform",
+    endpoint + "/operations/settings",
+    tab === "Configuración",
+  );
   const result = useQuery({
     queryKey: ["platform", "business-details", id],
     queryFn: () =>
-      api<{ name: string; email: string; slug: string; status: string }>(
+      api<Data & { name: string; email: string; slug: string; status: string }>(
         endpoint,
       ),
   });
@@ -330,8 +369,121 @@ export function BusinessDetails({
         </div>
         <Status value={business.status} />
       </div>
-      {manageInvitations && (
+      <div className="commercial-tabs" aria-label="Información del negocio">
+        {tabs
+          .filter(([, permission]) => can(permission))
+          .map(([name]) => (
+            <Button
+              key={name}
+              variant={name === tab ? "default" : "outline"}
+              aria-pressed={name === tab}
+              onClick={() => setTab(name)}
+            >
+              {name}
+            </Button>
+          ))}
+      </div>
+      {tab === "Información general" && (
+        <section className="panel padded">
+          <dl className="details-grid">
+            {Object.entries({
+              legal_name: "Razón social",
+              slug: "Identificador público",
+              phone: "Teléfono",
+              address: "Dirección",
+              department: "Departamento",
+              municipality: "Municipio",
+              created_at: "Registro",
+            }).map(([key, label]) => (
+              <div key={key}>
+                <dt>{label}</dt>
+                <dd>
+                  {key === "created_at"
+                    ? date(business[key])
+                    : string(business[key]) || "—"}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
+      {tab === "Suscripción" && (
+        <PlatformSubscriptions can={can} tenantId={id} />
+      )}
+      {tab === "Pagos" && (
+        <>
+          <PlatformBilling can={can} kind="payments" tenantId={id} />
+          {can("billing.view") && (
+            <PlatformBilling can={can} kind="documents" tenantId={id} />
+          )}
+        </>
+      )}
+      {tab === "Usuarios" && (
+        <ListScreen
+          scope="platform"
+          path={endpoint + "/operations/users"}
+          title="Usuarios del negocio"
+          columns={[
+            { label: "Usuario", render: (row) => string(row.name) },
+            { label: "Correo", render: (row) => string(row.email) },
+            {
+              label: "Estado",
+              render: (row) => (row.active ? "Activo" : "Inactivo"),
+            },
+            { label: "Último acceso", render: (row) => date(row.last_access) },
+          ]}
+        />
+      )}
+      {tab === "Sucursales" && (
+        <ListScreen
+          scope="platform"
+          path={endpoint + "/operations/branches"}
+          title="Sucursales del negocio"
+          columns={[
+            { label: "Sucursal", render: (row) => string(row.name) },
+            { label: "Código", render: (row) => string(row.code) },
+            {
+              label: "Estado",
+              render: (row) => (row.active ? "Activa" : "Inactiva"),
+            },
+          ]}
+        />
+      )}
+      {tab === "Invitaciones" && manageInvitations && (
         <InvitationSection endpoint={endpoint + "/invitations"} />
+      )}
+      {tab === "Configuración" && (
+        <section className="panel padded">
+          <h2>Configuración del negocio</h2>
+          <p>
+            {string(business.language)} · {string(business.currency)} ·{" "}
+            {string(business.timezone)}
+          </p>
+          {configuration.data && (
+            <p>
+              Colores {string(configuration.data.primary_color)} ·{" "}
+              {string(configuration.data.secondary_color)}
+            </p>
+          )}
+        </section>
+      )}
+      {tab === "Notificaciones" && (
+        <NotificationsPanel scope="platform" can={can} tenantId={id} />
+      )}
+      {tab === "Soporte" && (
+        <SupportPanel scope="platform" can={can} tenantId={id} />
+      )}
+      {tab === "Auditoría" && (
+        <ListScreen
+          scope="platform"
+          path={endpoint + "/operations/audit"}
+          title="Auditoría del negocio"
+          columns={[
+            { label: "Operación", render: (row) => string(row.action) },
+            { label: "Resultado", render: (row) => string(row.result) },
+            { label: "Fecha", render: (row) => date(row.created_at) },
+          ]}
+        />
       )}
     </>
   );

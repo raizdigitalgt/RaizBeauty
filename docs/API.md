@@ -33,3 +33,19 @@ Los listados paginados aceptan `page` y `size` (1 a 100), y devuelven `items`, `
 
 El historial devuelve `status` y `delivery_status` por separado. `activation_link` figura únicamente en las respuestas que generan un enlace. Si SMTP está ausente, la solicitud de reenvío responde 409 y el enlace pendiente conserva su vigencia.
 
+## API comercial de la Fase 2
+
+| Dominio | Rutas raíz bajo `/api/v1` |
+| --- | --- |
+| Planes y entitlements | `/platform/plans`, `/platform/features`, `/tenant/subscription/features` |
+| Suscripciones y solicitudes | `/platform/subscriptions`, `/platform/subscription-requests`, `/tenant/subscription` |
+| Documentos y pagos | `/platform/billing`, `/platform/payments`, `/tenant/billing`, `/tenant/payments`, `/tenant/billing-export` |
+| Correo | `/platform/settings/smtp`, `/platform/email-templates`, `POST /platform/email-templates/{id}/preview`, `POST /platform/email-templates/{id}/test`, `/platform/email-deliveries` |
+| Notificaciones | `/platform/notifications`, `/tenant/notifications` y sus contadores `/unread` |
+| Soporte | `/platform/support/tickets`, `/tenant/support/tickets` |
+| Respaldos | `/platform/backups`, `POST /platform/backups/{id}/download` con reautenticación |
+| Reportes | `/platform/commercial-dashboard`, `/platform/reports/{name}`, `/platform/reports/{name}/export` |
+| Administración | `/platform/users`, `/platform/sessions`, `/platform/settings`, `/platform/system` |
+
+El esquema OpenAPI lista mecanismos de consulta y mutación, sus parámetros y cuerpos. Para reportes se puede activar `demo=true` y consultar solo los negocios ficticios.
+

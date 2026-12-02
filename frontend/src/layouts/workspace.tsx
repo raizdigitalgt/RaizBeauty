@@ -32,6 +32,12 @@ import {
 } from "@/features/dashboard/dashboards";
 import { Module } from "@/features/management/module";
 import { BusinessDetails } from "@/features/management/invitations";
+import {
+  CommercialModule,
+  managedPlatform,
+  managedTenant,
+} from "@/features/commercial/workspace";
+import { CommercialOverview } from "@/features/commercial/reports";
 import { message, workspaceApi, type Me } from "@/lib/api";
 import { platformNav, tenantNav } from "./navigation";
 
@@ -70,7 +76,7 @@ function Shell({ me, area }: { me: Me; area: Area }) {
   const pathname = usePathname();
   const initialCreate = pathname === "/superadmin/negocios/nuevo";
   const businessId = pathname.match(
-    /^\/superadmin\/negocios\/([0-9a-f-]{36})$/i,
+    /^\/superadmin\/negocios\/([0-9a-f-]{36})(?:\/invitaciones)?$/i,
   )?.[1];
   const route =
     initialCreate || businessId
@@ -103,6 +109,16 @@ function Shell({ me, area }: { me: Me; area: Area }) {
       ),
     enabled:
       area === "tenant" && me.permissions.includes("tenant.dashboard.view"),
+  });
+  const inboxAllowed = me.permissions.includes(area + ".notifications.view");
+  const unread = useQuery({
+    queryKey: [scope, "notifications-unread"],
+    enabled: inboxAllowed,
+    queryFn: () =>
+      workspaceApi<{ count: number }>(
+        scope,
+        "/" + area + "/notifications/unread",
+      ),
   });
   const href = (id: string) => base + (id ? "/" + id : "");
 
@@ -263,18 +279,27 @@ function Shell({ me, area }: { me: Me; area: Area }) {
             >
               <Search size={19} />
             </Button>
-            {area === "tenant" &&
-              me.permissions.includes("tenant.dashboard.view") && (
-                <Button asChild size="icon" variant="ghost">
-                  <Link
-                    href="/app/notificaciones"
-                    aria-label="Notificaciones"
-                    title="Notificaciones"
-                  >
-                    <Bell size={18} />
-                  </Link>
-                </Button>
-              )}
+            {inboxAllowed && (
+              <Button asChild size="icon" variant="ghost">
+                <Link
+                  href={base + "/notificaciones"}
+                  aria-label="Notificaciones"
+                  title="Notificaciones"
+                >
+                  <Bell size={18} />
+                  {Boolean(unread.data?.count) && (
+                    <span
+                      className="notification-count"
+                      aria-label={unread.data?.count + " sin leer"}
+                    >
+                      {(unread.data?.count ?? 0) > 99
+                        ? "99+"
+                        : unread.data?.count}
+                    </span>
+                  )}
+                </Link>
+              </Button>
+            )}
             <details className="account-menu">
               <summary aria-label="Menú de cuenta">
                 <span className="avatar">
@@ -310,18 +335,22 @@ function Shell({ me, area }: { me: Me; area: Area }) {
               Modo demostración · Negocio y cuentas ficticios
             </p>
           )}
-          {route === "notificaciones" &&
-          area === "tenant" &&
-          me.permissions.includes("tenant.dashboard.view") ? (
-            <Module
-              key={scope + route}
-              area={area}
-              route={route}
-              title="Notificaciones"
-              me={me}
-              scope={scope}
-            />
-          ) : !current || (current.permission && !permitted) ? (
+          {me.commercial_state === "GRACE_PERIOD" && (
+            <p className="notice" role="status">
+              Tu suscripción está en período de gracia. Consulta la renovación
+              en Suscripción.
+            </p>
+          )}
+          {me.commercial_state &&
+            ["PAST_DUE", "EXPIRED", "SUSPENDED", "CANCELLED"].includes(
+              me.commercial_state,
+            ) && (
+              <p className="notice" role="status">
+                Tu suscripción requiere atención. Los módulos comerciales
+                autorizados siguen disponibles.
+              </p>
+            )}
+          {!current || (current.permission && !permitted) ? (
             <Empty
               title="Módulo no disponible"
               detail="Verifica tus permisos o elige otro módulo del menú."
@@ -340,17 +369,38 @@ function Shell({ me, area }: { me: Me; area: Area }) {
             </>
           ) : route === "" ? (
             area === "platform" ? (
-              <PlatformDashboard me={me} />
+              <>
+                <PlatformDashboard me={me} />
+                {me.permissions.includes("platform.reports.view") && (
+                  <CommercialOverview />
+                )}
+              </>
             ) : (
               <SalonDashboard key={scope} me={me} scope={scope} />
             )
           ) : businessId ? (
             <BusinessDetails
-              key={businessId}
+              key={pathname}
               id={businessId}
               manageInvitations={me.permissions.includes(
                 "platform.tenants.create",
               )}
+              permissions={me.permissions}
+              initialTab={
+                pathname.endsWith("/invitaciones")
+                  ? "Invitaciones"
+                  : "Información general"
+              }
+            />
+          ) : (area === "platform" ? managedPlatform : managedTenant).has(
+              route,
+            ) ? (
+            <CommercialModule
+              key={scope + route}
+              route={route}
+              scope={scope}
+              me={me}
+              title={current.label}
             />
           ) : (
             <Module
