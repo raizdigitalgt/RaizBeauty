@@ -1,0 +1,16 @@
+# Roles y permisos
+
+| Ámbito | Rol | Permisos de la Fase 1 |
+| --- | --- | --- |
+| Plataforma | SUPER_ADMIN | Dashboard, alta y gestión de negocios, usuarios globales, catálogo de roles y auditoría. TOTP obligatorio en producción. |
+| Plataforma | PLATFORM_ADMIN | Dashboard, gestión de negocios, catálogo de roles y auditoría. |
+| Plataforma | PLATFORM_SUPPORT | Dashboard agregado. |
+| Negocio | OWNER, ADMIN | Dashboard, ajustes, usuarios, roles, sucursales y auditoría. La membresía del propietario está protegida. |
+| Negocio | BRANCH_MANAGER | Dashboard, sucursales asignadas y auditoría de su sucursal activa. |
+| Negocio | RECEPTIONIST, SPECIALIST, CASHIER, INVENTORY_MANAGER, ACCOUNTANT | Dashboard y consulta de sucursales asignadas. |
+| Negocio | CUSTOMER | Rol reservado para el portal público. |
+
+Los roles incorporados son de solo lectura desde los paneles. Los roles personalizados usan claves `tenant.*`. Su creación y edición requieren permisos delegables por el actor. Las asignaciones administrativas a usuarios se limitan a actores con acceso a todas las sucursales y con los permisos correspondientes. Los roles de plataforma viven en un contexto separado y la CLI crea el superadministrador inicial.
+
+La interfaz usa el inventario de permisos del servidor para decidir qué acciones mostrar. Cada ejecución en la API comprueba el permiso de nuevo.
+

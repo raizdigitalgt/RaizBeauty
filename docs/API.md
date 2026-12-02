@@ -1,0 +1,35 @@
+# API REST
+
+Swagger local está en [localhost:8000/docs](http://localhost:8000/docs) y el esquema está en [localhost:8000/openapi.json](http://localhost:8000/openapi.json). Los ejemplos de escritura deben enviar `Origin: http://localhost:3000` y `X-Raiz-Request: 1`, además de las cookies en operaciones autenticadas. Los paneles hacen estas solicitudes desde el mismo origen a través del proxy de Next.js.
+
+Todas las rutas de la tabla están bajo `/api/v1`.
+
+| Grupo | Rutas |
+| --- | --- |
+| Sistema | GET `/health`, `/ready` |
+| Identidad | POST `/auth/login`, `/auth/logout`, `/auth/refresh`. GET `/auth/me` |
+| Contexto | POST `/auth/select-tenant`, `/auth/select-branch`, `/auth/select-platform` |
+| Cuenta | POST `/auth/forgot-password`, `/auth/reset-password`, `/auth/change-password`, `/auth/request-verification`, `/auth/verify-email`, `/auth/accept-invitation` |
+| Doble factor | POST `/auth/mfa/setup`, `/auth/mfa/verify`, `/auth/mfa/disable` |
+| Sesiones | GET `/auth/sessions`. DELETE `/auth/sessions/{id}` |
+| Plataforma | GET `/platform/dashboard`, `/platform/tenants`, `/platform/tenants/{id}`, `/platform/branches`, `/platform/users`, `/platform/roles`, `/platform/audit`. POST `/platform/tenants`, `/platform/tenants/{id}/activate`, `/platform/tenants/{id}/suspend`, `/platform/tenants/{id}/archive`, `/platform/tenants/{id}/reinvite-owner`. PATCH `/platform/tenants/{id}`, `/platform/users/{id}` |
+| Negocio | GET `/tenant/dashboard`, `/tenant/profile`, `/tenant/settings`, `/tenant/theme`, `/tenant/branches`, `/tenant/users`, `/tenant/roles`, `/tenant/permissions`, `/tenant/audit`, `/tenant/notifications`. POST `/tenant/branches`, `/tenant/users/invite`, `/tenant/users/{id}/reinvite`, `/tenant/roles`. PATCH `/tenant/profile`, `/tenant/settings`, `/tenant/branches/{id}`, `/tenant/users/{id}`, `/tenant/roles/{id}` |
+| Público | GET `/public/businesses/{slug}` |
+
+Los listados paginados aceptan `page` y `size` (1 a 100), y devuelven `items`, `total`, `page` y `size`. Los listados de negocio, sucursales y usuarios ofrecen `q`. Negocios de plataforma acepta `status`. Los errores usan `detail` y las validaciones incluyen rutas de campos en `fields`. Las respuestas habituales incluyen 201 para creación, 401 para sesión inválida, 403 para acceso denegado, 404 para registros fuera del alcance, 409 para conflictos, 422 para validaciones y 429 para límites de solicitudes.
+
+## Invitaciones de propietarios
+
+`POST /platform/tenants` devuelve la invitación inicial junto con el negocio. Las rutas de historial, generación y revocación requieren `platform.tenants.create` en el contexto de plataforma.
+
+| Operación | Ruta |
+| --- | --- |
+| Consultar historial paginado, disponibilidad de SMTP y acciones permitidas | `GET /platform/tenants/{id}/invitations` |
+| Generar otro enlace del propietario | `POST /platform/tenants/{id}/invitations` con `{}` |
+| Generar otro enlace y enviarlo por correo | `POST /platform/tenants/{id}/invitations` con `{"send_email": true}` |
+| Revocar una invitación pendiente | `DELETE /platform/tenants/{id}/invitations/{invitation_id}` |
+| Validar el enlace y consultar el nombre del negocio sin consumirlo | `POST /auth/invitation-info` con `token` en el cuerpo |
+| Aceptar y activar la cuenta | `POST /auth/accept-invitation` con `token`, `password` y `password_confirmation` |
+
+El historial devuelve `status` y `delivery_status` por separado. `activation_link` figura únicamente en las respuestas que generan un enlace. Si SMTP está ausente, la solicitud de reenvío responde 409 y el enlace pendiente conserva su vigencia.
+

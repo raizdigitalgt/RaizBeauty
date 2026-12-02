@@ -1,0 +1,64 @@
+# Base de datos
+
+SQLite usa WAL, `busy_timeout=5000` y claves foráneas activas en cada conexión. Se inicia una transacción por operación y las escrituras se serializan con `BEGIN IMMEDIATE` para evitar decisiones contradictorias sobre sucursales y tokens. Las marcas de tiempo se guardan en UTC. Los UUID de registros usan cadenas normalizadas de 36 caracteres.
+
+## Relaciones
+
+```mermaid
+erDiagram
+    USERS ||--o{ TENANT_MEMBERSHIPS : accede
+    TENANTS ||--o{ TENANT_MEMBERSHIPS : autoriza
+    TENANTS ||--|| TENANT_SETTINGS : configura
+    TENANTS ||--o{ BRANCHES : opera
+    BRANCHES ||--o{ BRANCH_MEMBERSHIPS : asigna
+    TENANT_MEMBERSHIPS ||--o{ BRANCH_MEMBERSHIPS : limita
+    TENANTS o|--o{ ROLES : posee
+    TENANT_MEMBERSHIPS ||--o{ MEMBERSHIP_ROLES : recibe
+    ROLES ||--o{ MEMBERSHIP_ROLES : concede
+    ROLES ||--o{ ROLE_PERMISSIONS : incluye
+    PERMISSIONS ||--o{ ROLE_PERMISSIONS : habilita
+    USERS ||--o{ PLATFORM_USER_ROLES : recibe
+    ROLES ||--o{ PLATFORM_USER_ROLES : concede
+    USERS ||--o{ USER_SESSIONS : autentica
+    USER_SESSIONS ||--o{ REFRESH_TOKENS : rota
+    USERS ||--o{ PASSWORD_RESET_TOKENS : recupera
+    USERS ||--o{ EMAIL_VERIFICATION_TOKENS : verifica
+    TENANT_MEMBERSHIPS ||--o{ USER_INVITATIONS : invita
+    USERS ||--o| USER_MFA : protege
+    USERS ||--o{ MFA_RECOVERY_CODES : recupera
+    USERS o|--o{ AUDIT_LOGS : origina
+    TENANTS o|--o{ AUDIT_LOGS : acota
+    BRANCHES o|--o{ AUDIT_LOGS : ubica
+    USERS ||--o{ NOTIFICATIONS : recibe
+    TENANTS o|--o{ NOTIFICATIONS : acota
+    PLATFORM_SETTINGS {
+      string id PK
+      string key UK
+      json value
+    }
+    LOGIN_ATTEMPTS {
+      string id PK
+      string category
+      string subject
+      datetime created_at
+    }
+```
+
+`PLATFORM_SETTINGS.key` es único y el identificador físico es un UUID, como en el resto del modelo. `LOGIN_ATTEMPTS.subject` contiene un digest que permite contar intentos sin guardar identificadores de entrada en claro. Los roles globales tienen un alcance de plataforma y la relación con tenants es opcional.
+
+## Migraciones
+
+- `0001` crea el esquema inicial y sus índices y restricciones.
+- `0002` registra la aceptación de invitaciones y conserva la información de membresías previas.
+- `0003` separa revocación, consumo y entrega en `user_invitations`. Los eventos de aceptación de auditoría permiten recuperar el estado de las invitaciones anteriores. La entrega histórica figura como desconocida.
+
+Trabaja desde `backend`. Aplica `python -m alembic upgrade head` en el entorno virtual. Comprueba sincronización con `python -m alembic check`. Revisa las migraciones generadas en particular cuando incluyen tipos personalizados. Ejecuta los descensos únicamente en una base desechable o dentro de una ventana de mantenimiento con respaldo verificado.
+
+## Migración a PostgreSQL
+
+1. Levanta una instancia de pruebas, instala un controlador compatible como Psycopg y configura `DATABASE_URL=postgresql+psycopg://…` mediante secretos del entorno.
+2. Aplica Alembic y valida tipos UTC, integridad y consultas de contexto.
+3. Prepara una exportación e importación verificable en orden de dependencias. Conserva UUID, marcas UTC y relaciones. Define si se revocarán sesiones durante el corte.
+4. Ejecuta pruebas de concurrencia con el nuevo motor, incluidos bloqueos, transiciones, revocación y rotación.
+5. Haz un ensayo de restauración y compara conteos, claves e integridad antes de habilitar escrituras en el nuevo motor.
+

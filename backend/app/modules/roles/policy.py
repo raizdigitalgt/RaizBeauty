@@ -1,0 +1,124 @@
+from sqlalchemy import select
+
+from app.modules.roles.models import (
+    MembershipRole,
+    Permission,
+    PlatformUserRole,
+    Role,
+    RolePermission,
+)
+
+PLATFORM = {
+    "platform.dashboard.view",
+    "platform.tenants.view",
+    "platform.tenants.create",
+    "platform.tenants.update",
+    "platform.tenants.suspend",
+    "platform.users.manage",
+    "platform.roles.view",
+    "platform.audit.view",
+}
+TENANT = {
+    "tenant.dashboard.view",
+    "tenant.settings.view",
+    "tenant.settings.manage",
+    "tenant.users.view",
+    "tenant.users.create",
+    "tenant.users.update",
+    "tenant.users.deactivate",
+    "tenant.roles.view",
+    "tenant.roles.manage",
+    "tenant.branches.view",
+    "tenant.branches.manage",
+    "tenant.audit.view",
+}
+DASHBOARD = {"tenant.dashboard.view", "tenant.branches.view"}
+TENANT_ROLES = {
+    "OWNER": ("Propietario", TENANT),
+    "ADMIN": ("Administrador", TENANT),
+    "BRANCH_MANAGER": ("Gerente de sucursal", DASHBOARD | {"tenant.audit.view"}),
+    "RECEPTIONIST": ("Recepcionista", DASHBOARD),
+    "SPECIALIST": ("Especialista", DASHBOARD),
+    "CASHIER": ("Cajero", DASHBOARD),
+    "INVENTORY_MANAGER": ("Responsable de inventario", DASHBOARD),
+    "ACCOUNTANT": ("Contador", DASHBOARD),
+    "CUSTOMER": ("Cliente", set()),
+}
+PLATFORM_ROLES = {
+    "SUPER_ADMIN": ("Superadministrador", PLATFORM),
+    "PLATFORM_ADMIN": ("Administrador de plataforma", PLATFORM - {"platform.users.manage"}),
+    "PLATFORM_SUPPORT": ("Soporte de plataforma", {"platform.dashboard.view"}),
+}
+
+
+def role_permissions(db, role_ids, kind):
+    return set(
+        db.scalars(
+            select(Permission.key)
+            .join(RolePermission, RolePermission.permission_id == Permission.id)
+            .where(RolePermission.role_id.in_(role_ids), Permission.kind == kind)
+        )
+    )
+
+
+def platform_roles(db, user_id):
+    return list(
+        db.scalars(
+            select(Role)
+            .join(PlatformUserRole, PlatformUserRole.role_id == Role.id)
+            .where(PlatformUserRole.user_id == user_id, Role.scope == "platform")
+        )
+    )
+
+
+def member_roles(db, member):
+    return list(
+        db.scalars(
+            select(Role)
+            .join(MembershipRole, MembershipRole.role_id == Role.id)
+            .where(
+                MembershipRole.tenant_id == member.tenant_id,
+                MembershipRole.membership_id == member.id,
+            )
+        )
+    )
+
+
+def platform_mfa_required(db, user_id):
+    from app.core.config import settings
+
+    return settings().secure and any(
+        role.code == "SUPER_ADMIN" for role in platform_roles(db, user_id)
+    )
+
+
+def replace_permissions(db, role, keys):
+    from sqlalchemy import delete
+
+    db.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
+    permissions = db.scalars(
+        select(Permission).where(Permission.kind == role.kind, Permission.key.in_(keys))
+    )
+    db.add_all(RolePermission(role_id=role.id, permission_id=p.id) for p in permissions)
+
+
+def seed_catalog(db, tenant_id=None):
+    scope = tenant_id or "platform"
+    kind = "TENANT" if tenant_id else "PLATFORM"
+    keys = TENANT | PLATFORM
+    existing = set(db.scalars(select(Permission.key)))
+    db.add_all(
+        Permission(key=key, kind=key.partition(".")[0].upper()) for key in sorted(keys - existing)
+    )
+    db.flush()
+    roles = TENANT_ROLES if tenant_id else PLATFORM_ROLES
+    for code, (name, permissions) in roles.items():
+        role = db.scalar(select(Role).where(Role.scope == scope, Role.code == code))
+        if role is None:
+            role = Role(
+                tenant_id=tenant_id, scope=scope, kind=kind, code=code, name=name, built_in=True
+            )
+            db.add(role)
+            db.flush()
+        if role.built_in and role_permissions(db, [role.id], kind) != permissions:
+            replace_permissions(db, role, permissions)
