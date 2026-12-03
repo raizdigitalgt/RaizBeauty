@@ -20,10 +20,12 @@ from app.modules.billing.service import (
 from app.modules.commercial.models import Subscription
 from app.modules.commercial.schemas import Transition
 from app.modules.commercial.service import locked_tenant, model_view
+from app.modules.communications.service import queue_tenant
 from app.modules.notifications.service import notify_owners
+from app.modules.settings.models import PlatformSettings
 from app.shared.api import Page, required
 from app.shared.documents import csv_export, money, pdf
-from app.shared.files import download_file
+from app.shared.files import delete_file, download_file
 
 platform = APIRouter(prefix="/platform", tags=["Cobros SaaS"])
 tenant = APIRouter(prefix="/tenant", tags=["Cobros del negocio"])
@@ -68,7 +70,7 @@ def document_pdf(db, row):
     data = document_view(db, row)
     return pdf(
         [
-            "RAÍZ BEAUTY  |  DOCUMENTO INTERNO DE COBRO  |  Sin validez fiscal",
+            *document_brand(db, "DOCUMENTO INTERNO DE COBRO"),
             data["number_label"],
             f"Vence {row.due_at.date()}  |  {data['state']}",
             *[
@@ -82,12 +84,29 @@ def document_pdf(db, row):
     )
 
 
-def payment_pdf(row):
+def document_brand(db, kind):
+    row = db.scalar(select(PlatformSettings).where(PlatformSettings.key == "general"))
+    company = row.value if row else {}
+    title = company.get("platform_name", "Raíz Beauty")
+    contact = " · ".join(
+        filter(
+            None,
+            (
+                company.get("commercial_name"),
+                company.get("support_email"),
+                company.get("support_phone"),
+            ),
+        )
+    )
+    return [f"{title}  |  {kind}  |  Sin validez fiscal", *([contact] if contact else [])]
+
+
+def payment_pdf(db, row):
     if row.state != "CONFIRMED":
         raise HTTPException(409, "El pago no tiene un comprobante vigente.")
     return pdf(
         [
-            "RAÍZ BEAUTY  |  COMPROBANTE INTERNO  |  Sin validez fiscal",
+            *document_brand(db, "COMPROBANTE INTERNO"),
             f"Referencia {row.reference}",
             row.concept,
             f"Fecha {row.paid_at.date()}",
@@ -205,6 +224,17 @@ def confirm(
 ):
     row, document = payment_and_document(db, identifier)
     if confirm_payment(db, row, document, account.user.id):
+        queue_tenant(
+            db,
+            row.tenant_id,
+            "payment_confirmed",
+            row.id,
+            values={
+                "monto": f"{row.amount_minor // 100}.{row.amount_minor % 100:02d}",
+                "moneda": document.currency,
+                "comprobante": f"RB-{document.number:07d}",
+            },
+        )
         notify_owners(
             db,
             row.tenant_id,
@@ -235,10 +265,25 @@ def reject(
     request: Request,
     account=require_platform("platform.payments.confirm"),
 ):
-    row, _document = payment_and_document(db, identifier)
+    row, document = payment_and_document(db, identifier)
     if row.state != "PENDING":
         raise HTTPException(409, "Solo puedes rechazar un pago pendiente.")
     row.state = "REJECTED"
+    queue_tenant(
+        db,
+        row.tenant_id,
+        "payment_rejected",
+        row.id,
+        values={"comprobante": f"RB-{document.number:07d}"},
+    )
+    notify_owners(
+        db,
+        row.tenant_id,
+        "Pago rechazado",
+        "Consulta el comprobante en tu suscripción.",
+        "FINANCIAL",
+        "/app/suscripcion",
+    )
     save(
         db,
         request,
@@ -284,9 +329,12 @@ def refund(
     account=require_platform("platform.payments.refund"),
 ):
     row, _document = payment_and_document(db, identifier)
-    if db.scalar(
-        select(Refund.id).where(Refund.payment_id == row.id, Refund.reference == body.reference)
-    ):
+    previous = db.scalar(
+        select(Refund).where(Refund.payment_id == row.id, Refund.reference == body.reference)
+    )
+    if previous:
+        if previous.amount_minor != body.amount_minor:
+            raise HTTPException(409, "La referencia ya corresponde a otra devolución.")
         return payment_view(db, row)
     remaining = row.amount_minor - refund_total(db, row.id)
     if row.state != "CONFIRMED" or body.amount_minor > remaining:
@@ -321,9 +369,24 @@ def platform_attachment(
     return download_file(db, row.tenant_id, row.attachment_id)
 
 
+@platform.delete("/payments/{identifier}/attachment")
+def remove_payment_attachment(
+    identifier: UUID, db: DB, request: Request, account=require_platform("platform.payments.void")
+):
+    row, _document = payment_and_document(db, identifier)
+    if row.state not in {"REJECTED", "VOIDED"}:
+        raise HTTPException(409, "Solo puedes eliminar adjuntos de pagos rechazados o anulados.")
+    attachment_id = required(row.attachment_id)
+    row.attachment_id = None
+    db.flush()
+    delete_file(db, row.tenant_id, attachment_id)
+    save(db, request, account.user.id, "platform.payment_attachment_removed", "payment", row)
+    return {"removed": True}
+
+
 @platform.get("/payments/{identifier}/pdf")
 def platform_receipt(identifier: UUID, db: DB, _account=require_platform("platform.payments.view")):
-    return payment_pdf(required(db.get(Payment, str(identifier))))
+    return payment_pdf(db, required(db.get(Payment, str(identifier))))
 
 
 @tenant.get("/billing")
@@ -382,15 +445,26 @@ def own_payments(db: DB, page: Pagination, context=require_tenant("tenant.paymen
     return page.run(
         db,
         context.query(Payment).order_by(Payment.created_at.desc()),
-        lambda row: model_view(row, "notes", "actor_id", "attachment_id"),
+        lambda row: {
+            **model_view(row, "notes", "actor_id", "attachment_id"),
+            "has_attachment": bool(row.attachment_id),
+        },
     )
 
 
 @tenant.get("/payments/{identifier}/pdf")
 def own_receipt(identifier: UUID, db: DB, context=require_tenant("tenant.payments.view")):
     return payment_pdf(
-        required(db.scalar(context.query(Payment).where(Payment.id == str(identifier))))
+        db, required(db.scalar(context.query(Payment).where(Payment.id == str(identifier))))
     )
+
+
+@tenant.get("/payments/{identifier}/attachment")
+def own_payment_attachment(
+    identifier: UUID, db: DB, context=require_tenant("tenant.payments.view")
+):
+    row = required(db.scalar(context.query(Payment).where(Payment.id == str(identifier))))
+    return download_file(db, context.id, row.attachment_id)
 
 
 @tenant.post("/payments/submit-proof", status_code=201)

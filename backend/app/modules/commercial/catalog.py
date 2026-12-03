@@ -9,6 +9,7 @@ IMPLEMENTED = {
     "user_management",
     "business_settings",
     "priority_support",
+    "advanced_branding",
 }
 BASIC = {
     "dashboard": "Dashboard",
@@ -47,6 +48,9 @@ ENTERPRISE = {
 
 
 def seed_commercial(db):
+    existing_branding = db.scalar(select(Feature).where(Feature.code == "advanced_branding"))
+    if existing_branding:
+        existing_branding.implemented = True
     feature_keys = set(db.scalars(select(Feature.code)))
     for category, items in (
         ("Operación", BASIC),
@@ -90,7 +94,11 @@ def seed_commercial(db):
                 number=1,
                 currency="GTQ",
                 prices_minor={"MONTHLY": price},
-                limits={"users": users, "branches": branches, "storage_mb": None},
+                limits={
+                    "users": users,
+                    "branches": branches,
+                    "storage_mb": (500, 2048, 10240)[index],
+                },
                 features=sorted(features),
                 trial_days=14,
                 grace_days=5,

@@ -11,5 +11,7 @@
 
 La Fase 2 incorpora el catálogo versionado, los contratos, los cobros y el control comercial. El informe registra las verificaciones y los puntos pendientes del entorno productivo. [Entrega de la Fase 2](FASE_2_ENTREGA.md)
 
+La Fase 2.1 incorpora la apariencia persistente, las cuotas de almacenamiento, la cola unificada de eventos comerciales y de soporte y los diagnósticos del worker. [Entrega de la Fase 2.1](FASE_2_1_ENTREGA.md)
+
 Para la Fase 3, aplica los permisos y entitlements existentes al catálogo operativo, los especialistas y los clientes. Valida la capacidad y el procedimiento de recuperación antes de incorporar datos reales.
 

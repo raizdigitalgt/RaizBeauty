@@ -70,7 +70,7 @@ export function CommercialModule({
     solicitudes: <Requests can={can} />,
     notificaciones: <NotificationsPanel can={can} scope={scope} />,
     plantillas: <Templates can={can} />,
-    envios: <DeliveryHistory />,
+    envios: <DeliveryHistory can={can} />,
     sesiones: <Sessions />,
     soporte: <SupportPanel can={can} scope={scope} />,
     reportes: <Reports can={can} />,

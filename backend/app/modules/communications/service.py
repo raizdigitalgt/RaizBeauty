@@ -13,8 +13,18 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import encryptor
+from app.database.base import utcnow
 from app.database.connection import engine
-from app.modules.communications.models import EmailTemplate, EmailTemplateVersion, SMTPSettings
+from app.modules.communications.models import (
+    EmailOutbox,
+    EmailTemplate,
+    EmailTemplateVersion,
+    SMTPSettings,
+)
+from app.modules.notifications.service import recipients
+from app.modules.settings.models import PlatformSettings
+from app.modules.tenants.models import Tenant, TenantSettings
+from app.modules.users.models import User
 
 VARIABLES = {
     "negocio",
@@ -41,10 +51,15 @@ TEMPLATES = {
     "expired": "Suscripción vencida",
     "grace": "Inicio del período de gracia",
     "payment_confirmed": "Pago confirmado",
+    "payment_rejected": "Pago rechazado",
     "renewed": "Suscripción renovada",
     "suspended": "Suscripción suspendida",
     "reactivated": "Suscripción reactivada",
+    "plan_approved": "Cambio de plan aprobado",
+    "plan_rejected": "Cambio de plan rechazado",
+    "support_created": "Ticket de soporte recibido",
     "support_reply": "Respuesta de soporte",
+    "support_resolved": "Ticket de soporte resuelto",
 }
 
 
@@ -82,6 +97,58 @@ def for_template(db, code, variables):
     if not version:
         return TEMPLATES[code], TEMPLATES[code]
     return render(version.subject, variables), render(version.body, variables)
+
+
+def email_preference(db, tenant_id, code):
+    if not tenant_id or code == "welcome" or code.startswith("support_"):
+        return True
+    return (
+        db.scalar(
+            select(TenantSettings.commercial_email).where(TenantSettings.tenant_id == tenant_id)
+        )
+        is not False
+    )
+
+
+def queue_tenant(db, tenant_id, code, key, *, values=None, user_ids=None):
+    if not email_preference(db, tenant_id, code):
+        return
+    tenant = db.get(Tenant, tenant_id)
+    general = db.scalar(select(PlatformSettings).where(PlatformSettings.key == "general"))
+    general = general.value if general else {}
+    contact = general.get("support_email") or general.get("support_phone") or ""
+    for user_id in recipients(db, tenant_id, owners=True) if user_ids is None else set(user_ids):
+        dedup_key = f"{code}:{key}:{user_id}"
+        if db.scalar(select(EmailOutbox.id).where(EmailOutbox.dedup_key == dedup_key)):
+            continue
+        user = db.get(User, user_id)
+        if user and user.active:
+            subject, body = for_template(
+                db,
+                code,
+                {
+                    "negocio": tenant.name,
+                    "usuario": user.name,
+                    "contacto": contact,
+                    **(values or {}),
+                },
+            )
+            signature = (
+                general.get("commercial_name") or general.get("platform_name") or "Raíz Beauty"
+            )
+            db.add(
+                EmailOutbox(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    dedup_key=dedup_key,
+                    template=code,
+                    subject=" ".join(subject.splitlines())[:160],
+                    body=f"{body}\n\n{signature}",
+                    state="PENDING",
+                    attempts=0,
+                    next_attempt=utcnow(),
+                )
+            )
 
 
 def get_settings_row(db):

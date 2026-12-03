@@ -1,9 +1,24 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-application: &application
+  build: ./backend
+  env_file: ./backend/.env
+  environment:
+    DATABASE_URL: sqlite:////srv/raiz/var/raiz-beauty.sqlite3
+    BACKUP_DIR: /var/lib/raizbeauty/backups
+  volumes:
+    - raiz-data:/srv/raiz/var
+    - raiz-backups:/var/lib/raizbeauty/backups
+  restart: unless-stopped
+  logging: *logging
+
 services:
   backend:
-    build: ./backend
-    env_file: ./backend/.env
-    volumes:
-      - raiz-data:/srv/raiz/var
+    <<: *application
     ports:
       - "127.0.0.1:8000:8000"
     command: ["sh", "-c", "python -m alembic upgrade head && python -m app.cli seed && exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
@@ -12,6 +27,17 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+  worker:
+    <<: *application
+    command: ["python", "-m", "app.modules.automation.worker"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.modules.automation.worker", "--health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
   frontend:
     build: ./frontend
     depends_on:
@@ -19,7 +45,15 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
 volumes:
   raiz-data:
+  raiz-backups:
 

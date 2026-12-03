@@ -1,3 +1,9 @@
+from logging import ERROR
+from time import monotonic
+from uuid import uuid4
+
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -5,7 +11,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 
-from app.core.config import settings
+from app.core.config import ROOT, settings
+from app.core.observability import APP_VERSION, operation_log
 from app.database import models  # noqa: F401
 from app.dependencies.access import DB
 from app.modules.auth import account
@@ -31,9 +38,12 @@ def error(status, message, **fields):
 
 def create_app():
     config = settings()
+    revision_head = ScriptDirectory.from_config(
+        Config(str(ROOT / "alembic.ini"))
+    ).get_current_head()
     application = FastAPI(
         title="Raíz Beauty",
-        version="2.0",
+        version=APP_VERSION,
         docs_url=None if config.secure else "/docs",
         redoc_url=None if config.secure else "/redoc",
     )
@@ -43,22 +53,50 @@ def create_app():
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
         allow_headers=["Content-Type", "X-Raiz-Request", "X-Raiz-Workspace"],
+        expose_headers=["X-Request-ID"],
     )
 
     @application.middleware("http")
     async def request_policy(request: Request, call_next):
         if request.url.path.startswith("/api/v1/"):
+            started = monotonic()
+            request_id = str(uuid4())
+            request.state.request_id = request_id
             if request.method not in {"GET", "HEAD", "OPTIONS"}:
                 if (
                     request.headers.get("origin") != config.app_origin
                     or request.headers.get("x-raiz-request") != "1"
                 ):
-                    return error(403, "La solicitud no proviene de un origen autorizado.")
-            response = await call_next(request)
+                    response = error(403, "La solicitud no proviene de un origen autorizado.")
+                else:
+                    response = await dispatch(request, call_next)
+            else:
+                response = await dispatch(request, call_next)
             response.headers["Cache-Control"] = "no-store"
             response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["X-Request-ID"] = request_id
+            operation_log(
+                "http_request",
+                request_id=request_id,
+                method=request.method,
+                route=getattr(request.scope.get("route"), "path", None),
+                status=response.status_code,
+                duration_ms=round((monotonic() - started) * 1000),
+            )
             return response
         return await call_next(request)
+
+    async def dispatch(request, next_handler):
+        try:
+            return await next_handler(request)
+        except Exception as failure:
+            operation_log(
+                "http_error",
+                level=ERROR,
+                request_id=request.state.request_id,
+                error_type=type(failure).__name__,
+            )
+            return error(500, "Ocurrió un error inesperado. Inténtalo de nuevo.")
 
     @application.exception_handler(RequestValidationError)
     async def invalid(_request, exc):
@@ -89,8 +127,8 @@ def create_app():
             revision = db.scalar(text("SELECT version_num FROM alembic_version"))
         except DBAPIError:
             raise HTTPException(503, "La base de datos no está lista.") from None
-        if not revision:
-            raise HTTPException(503, "Ejecuta las migraciones.")
+        if revision != revision_head:
+            raise HTTPException(503, "La base de datos requiere actualizar su esquema.")
         return {"status": "ready"}
 
     for router in (
@@ -115,6 +153,7 @@ def create_app():
         backups.router,
         reports.router,
         platform_settings.router,
+        platform_settings.public,
     ):
         application.include_router(router, prefix="/api/v1")
     return application

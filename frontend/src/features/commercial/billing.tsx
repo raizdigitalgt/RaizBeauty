@@ -216,6 +216,23 @@ export function PlatformBilling({
                   Adjunto
                 </DownloadLink>
               ) : null}
+              {Boolean(row.attachment_id) &&
+                ["REJECTED", "VOIDED"].includes(string(row.state)) &&
+                can("payments.void") && (
+                  <Button
+                    size="small"
+                    variant="outline"
+                    onClick={() =>
+                      setAction({
+                        title: "Eliminar comprobante adjunto",
+                        run: () =>
+                          mutate(scope, endpoint + "/attachment", "DELETE"),
+                      })
+                    }
+                  >
+                    Eliminar adjunto
+                  </Button>
+                )}
               {row.state === "CONFIRMED" && (
                 <DownloadLink path={endpoint + "/pdf"}>
                   Comprobante

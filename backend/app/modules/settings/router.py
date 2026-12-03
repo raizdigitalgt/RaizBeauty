@@ -1,17 +1,24 @@
+from datetime import timedelta
+from shutil import disk_usage
 from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import EmailStr, Field, HttpUrl, field_validator
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
+from app.core.config import settings
+from app.core.observability import APP_VERSION
 from app.database.base import utcnow
 from app.dependencies.access import DB, require_platform
 from app.modules.audit.service import audit
-from app.modules.automation.models import ScheduledJob
+from app.modules.automation.models import JobExecution, ScheduledJob
 from app.modules.backups.models import BackupRecord
+from app.modules.backups.service import root
 from app.modules.commercial.service import model_view
+from app.modules.communications.models import EmailOutbox
+from app.modules.communications.service import get_settings_row
 from app.modules.roles.models import PlatformUserRole
 from app.modules.roles.policy import platform_roles
 from app.modules.sessions.models import UserSession
@@ -20,11 +27,12 @@ from app.modules.users.models import User
 from app.shared.api import Input, Page, required
 
 router = APIRouter(prefix="/platform", tags=["Administración de la plataforma"])
+public = APIRouter(prefix="/public", tags=["Apariencia pública"])
 Pagination = Annotated[Page, Depends()]
 
 
 class General(Input):
-    platform_name: str = Field(min_length=2, max_length=120)
+    platform_name: str = Field(default="Raíz Beauty", min_length=2, max_length=120)
     commercial_name: str = Field(default="Raíz Digital", max_length=120)
     support_email: EmailStr | None = None
     support_phone: str = Field(default="", max_length=32)
@@ -47,9 +55,12 @@ class General(Input):
 
 class Appearance(Input):
     logo_url: HttpUrl | None = None
+    login_logo_url: HttpUrl | None = None
     login_image_url: HttpUrl | None = None
     accent: str = Field(default="#B784F5", pattern=r"^#[0-9A-Fa-f]{6}$")
+    secondary: str = Field(default="#D4B5FF", pattern=r"^#[0-9A-Fa-f]{6}$")
     welcome: str = Field(default="Bienvenido a Raíz Beauty", max_length=200)
+    slogan: str = Field(default="La belleza de tener todo bajo control.", max_length=160)
 
 
 class Commercial(Input):
@@ -89,8 +100,6 @@ SECTIONS = {
 
 @router.get("/settings")
 def settings_view(db: DB, _account=require_platform("platform.settings.manage")):
-    from app.core.config import settings
-
     return {
         "sections": {
             row.key: row.value
@@ -145,17 +154,111 @@ def save_settings(
     return value
 
 
+@public.get("/appearance")
+def appearance(db: DB):
+    rows = {
+        row.key: row.value
+        for row in db.scalars(
+            select(PlatformSettings).where(PlatformSettings.key.in_(["general", "appearance"]))
+        )
+    }
+    general = General.model_validate(rows.get("general", {})).model_dump(mode="json")
+    visual = Appearance.model_validate(rows.get("appearance", {})).model_dump(mode="json")
+    return {
+        **{
+            key: general[key]
+            for key in (
+                "platform_name",
+                "commercial_name",
+                "support_email",
+                "support_phone",
+                "address",
+                "favicon_url",
+            )
+        },
+        **visual,
+        "logo_url": general["logo_url"] or visual["logo_url"],
+        "login_logo_url": visual["login_logo_url"] or visual["logo_url"] or general["logo_url"],
+    }
+
+
+@router.delete("/settings/appearance")
+def reset_appearance(
+    db: DB, request: Request, account=require_platform("platform.settings.manage")
+):
+    sections = {
+        row.key: row
+        for row in db.scalars(
+            select(PlatformSettings)
+            .where(PlatformSettings.key.in_(["general", "appearance"]))
+            .with_for_update()
+        )
+    }
+    if "appearance" in sections:
+        db.delete(sections["appearance"])
+    if "general" in sections:
+        row = sections["general"]
+        row.value = {**row.value, "logo_url": None, "favicon_url": None}
+    audit(db, request, "platform.appearance_reset", "platform_setting", actor=account.user.id)
+    db.commit()
+    return appearance(db)
+
+
 @router.get("/system")
 def system(db: DB, _account=require_platform("platform.settings.manage")):
-    last = db.scalar(select(BackupRecord).order_by(BackupRecord.created_at.desc()).limit(1))
+    last = db.scalar(
+        select(BackupRecord)
+        .where(BackupRecord.deleted_at.is_(None))
+        .order_by(BackupRecord.created_at.desc())
+        .limit(1)
+    )
+    now = utcnow()
+    jobs = list(db.scalars(select(ScheduledJob).order_by(ScheduledJob.key)))
+    heartbeat = next((row for row in jobs if row.key == "worker"), None)
+    scheduled = [row for row in jobs if row.enabled]
+    executions = dict(
+        db.execute(select(JobExecution.outcome, func.count()).group_by(JobExecution.outcome)).all()
+    )
+    emails = dict(
+        db.execute(select(EmailOutbox.state, func.count()).group_by(EmailOutbox.state)).all()
+    )
+    smtp = get_settings_row(db)
+    try:
+        path = root()
+        storage = {
+            "status": "ready" if path.is_dir() else "not_initialized",
+            "free_bytes": disk_usage(path).free if path.is_dir() else None,
+        }
+    except (HTTPException, OSError):
+        storage = {"status": "unavailable", "free_bytes": None}
     return {
         "status": "ok",
-        "app_version": "2.0",
+        "database": "ready",
+        "storage": storage,
+        "app_version": APP_VERSION,
         "revision": db.scalar(text("SELECT version_num FROM alembic_version")),
         "latest_backup": last.created_at if last else None,
-        "jobs": [
-            model_view(row) for row in db.scalars(select(ScheduledJob).order_by(ScheduledJob.key))
-        ],
+        "smtp": {
+            "enabled": smtp.enabled if smtp else settings().smtp_available,
+            "last_test": smtp.last_test if smtp else None,
+        },
+        "worker": {
+            "status": "OFFLINE"
+            if not heartbeat
+            or heartbeat.last_outcome == "MANUAL"
+            or heartbeat.last_run < now - timedelta(minutes=2)
+            else "DEGRADED"
+            if heartbeat.last_outcome == "FAILED"
+            or any(row.last_outcome == "FAILED" for row in scheduled)
+            else "RUNNING",
+            "last_run": heartbeat.last_run if heartbeat else None,
+            "last_success_at": heartbeat.last_success_at if heartbeat else None,
+            "next_run": min((row.due_at for row in scheduled), default=None),
+            "pending": len(scheduled) + emails.get("PENDING", 0) + emails.get("SENDING", 0),
+            "completed": executions.get("DONE", 0) + emails.get("SENT", 0),
+            "failed": executions.get("FAILED", 0) + emails.get("FAILED", 0),
+        },
+        "jobs": [model_view(row) for row in jobs if row.key != "worker"],
     }
 
 

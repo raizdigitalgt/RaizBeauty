@@ -1,17 +1,46 @@
 import { Flower2, Inbox, LoaderCircle } from "lucide-react";
+import Image from "next/image";
 import type { ReactNode } from "react";
 import { statuses } from "@/lib/utils";
 
-export function Brand({ compact = false }: { compact?: boolean }) {
+export function Brand({
+  compact = false,
+  name,
+  company,
+  logo,
+}: {
+  compact?: boolean;
+  name?: string;
+  company?: string;
+  logo?: string | null;
+}) {
   return (
     <div className="brand">
       <span className="brand-mark">
-        <Flower2 size={22} strokeWidth={1.7} />
+        {logo ? (
+          <Image
+            src={logo}
+            alt={compact ? name || "Raíz Beauty" : ""}
+            width={36}
+            height={36}
+            unoptimized
+            referrerPolicy="no-referrer"
+            className="branding-image"
+          />
+        ) : (
+          <Flower2 size={22} strokeWidth={1.7} />
+        )}
       </span>
       {!compact && (
         <span>
-          Raíz <b>Beauty</b>
-          <small>BY RAÍZ DIGITAL</small>
+          {name && name !== "Raíz Beauty" ? (
+            name
+          ) : (
+            <>
+              Raíz <b>Beauty</b>
+            </>
+          )}
+          <small>{company || "BY RAÍZ DIGITAL"}</small>
         </span>
       )}
     </div>

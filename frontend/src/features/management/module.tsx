@@ -4,7 +4,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
-import { Badge } from "@/features/commercial/ui";
+import {
+  ActionDialog,
+  Badge,
+  mutate,
+  type Action,
+  type Data,
+} from "@/features/commercial/ui";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -69,6 +75,7 @@ export function Module({
     route === "negocios" || route === "sucursales" || route === "usuarios";
   const can = (key: string) => me.permissions.includes(area + "." + key);
   const [term, setTerm] = useState("");
+  const [logoAction, setLogoAction] = useState<Action | null>(null);
   const [filter, setFilter] = useState("");
   const [advanced, setAdvanced] = useState<Record<string, string>>({});
   const [page, setPage] = useState(1);
@@ -185,6 +192,7 @@ export function Module({
     language: "Idioma",
     primary_color: "Color principal",
     secondary_color: "Color secundario",
+    commercial_email: "Avisos comerciales por correo",
   };
 
   function rowActions(row: Row) {
@@ -320,7 +328,48 @@ export function Module({
             <Pencil size={16} /> Editar
           </Button>
         )}
+        {route === "personalizacion" && data && can("settings.manage") && (
+          <div className="inline-actions">
+            <Button
+              variant="outline"
+              onClick={() =>
+                setLogoAction({
+                  title: "Cargar logotipo",
+                  description: "Usa una imagen PNG o JPEG de hasta 2 MB.",
+                  fields: [
+                    {
+                      key: "image",
+                      label: "Logotipo",
+                      type: "file",
+                      required: true,
+                    },
+                  ],
+                  run: (values) =>
+                    mutate(scope, path + "/logo", "PUT", values.image as Data),
+                })
+              }
+            >
+              Cargar logotipo
+            </Button>
+            {data.managed_logo === true && (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  setLogoAction({
+                    title: "Eliminar logotipo",
+                    run: () => mutate(scope, path + "/logo", "DELETE"),
+                  })
+                }
+              >
+                Eliminar logotipo
+              </Button>
+            )}
+          </div>
+        )}
       </div>
+      {logoAction && (
+        <ActionDialog action={logoAction} close={() => setLogoAction(null)} />
+      )}
       {search && (
         <div className="toolbar">
           <label className="input-icon">

@@ -14,6 +14,7 @@ from app.modules.auth.service import throttle
 from app.modules.commercial.service import model_view
 from app.modules.communications.models import (
     EmailDelivery,
+    EmailOutbox,
     EmailTemplate,
     EmailTemplateVersion,
     SMTPSettings,
@@ -128,7 +129,14 @@ def test_smtp(
     except HTTPException:
         result = "FAILED"
     row.last_test, row.last_test_at = result, utcnow()
-    db.add(EmailDelivery(actor_id=account.user.id, operation="SMTP_TEST", outcome=result))
+    db.add(
+        EmailDelivery(
+            actor_id=account.user.id,
+            operation="SMTP_TEST",
+            outcome=result,
+            error_code="SMTP_UNAVAILABLE" if result == "FAILED" else None,
+        )
+    )
     audit(
         db,
         request,
@@ -212,7 +220,46 @@ def preview(
 def deliveries(
     db: DB, page: Pagination, _account=require_platform("platform.email_templates.manage")
 ):
-    return page.run(db, select(EmailDelivery).order_by(EmailDelivery.created_at.desc()), model_view)
+    def delivery_view(row):
+        queued = db.get(EmailOutbox, row.outbox_id) if row.outbox_id else None
+        return {**model_view(row), "queue_state": queued.state if queued else None}
+
+    return page.run(
+        db, select(EmailDelivery).order_by(EmailDelivery.created_at.desc()), delivery_view
+    )
+
+
+@router.get("/email-outbox")
+def outbox(db: DB, page: Pagination, _account=require_platform("platform.email_templates.manage")):
+    return page.run(
+        db,
+        select(EmailOutbox).order_by(EmailOutbox.created_at.desc()),
+        lambda row: model_view(row, "body", "subject", "dedup_key", "user_id"),
+    )
+
+
+@router.post("/email-deliveries/{identifier}/retry")
+def retry_delivery(
+    identifier: UUID, db: DB, request: Request, account=require_platform("platform.smtp.test")
+):
+    delivery = required(db.get(EmailDelivery, str(identifier)))
+    row = required(
+        db.scalar(select(EmailOutbox).where(EmailOutbox.id == delivery.outbox_id).with_for_update())
+    )
+    if row.state != "FAILED":
+        raise HTTPException(409, "Solo puede reintentarse un envío agotado.")
+    row.attempts, row.next_attempt, row.state = 0, utcnow(), "PENDING"
+    audit(
+        db,
+        request,
+        "platform.email_delivery_retried",
+        "email_outbox",
+        actor=account.user.id,
+        tenant=row.tenant_id,
+        record=row.id,
+    )
+    db.commit()
+    return {"state": row.state}
 
 
 @router.post("/email-templates/{identifier}/test")
@@ -251,7 +298,14 @@ def test_template(
         )
     except HTTPException:
         result = "FAILED"
-    db.add(EmailDelivery(actor_id=account.user.id, operation="TEMPLATE_TEST", outcome=result))
+    db.add(
+        EmailDelivery(
+            actor_id=account.user.id,
+            operation="TEMPLATE_TEST",
+            outcome=result,
+            error_code="SMTP_UNAVAILABLE" if result == "FAILED" else None,
+        )
+    )
     audit(
         db,
         request,

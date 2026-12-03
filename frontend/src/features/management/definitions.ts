@@ -151,6 +151,12 @@ export const branding: Field[] = [
     type: "color",
     initial: "#d4b5ff",
   },
+  {
+    key: "commercial_email",
+    label: "Avisos comerciales por correo",
+    type: "checkbox",
+    initial: true,
+  },
 ];
 export const newMember = [name, email];
 export const newRole: Field[] = [

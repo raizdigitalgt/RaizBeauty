@@ -83,6 +83,7 @@ En desarrollo, el buzón `backend/var/mail` sigue disponible para recuperación 
 - [API](docs/API.md), [diseño](docs/DISENO_UI_UX.md) y [pruebas](docs/PRUEBAS.md)
 - [Entrega de la Fase 1](docs/FASE_1_ENTREGA.md) y [roadmap](docs/ROADMAP.md)
 - [Entrega de la Fase 2](docs/FASE_2_ENTREGA.md) y [transición comercial](docs/MIGRACION_COMERCIAL.md)
+- [Entrega de la Fase 2.1](docs/FASE_2_1_ENTREGA.md), [almacenamiento](docs/CONTROL_ALMACENAMIENTO.md), [personalización](docs/PERSONALIZACION_VISUAL.md) y [observabilidad](docs/OBSERVABILIDAD.md)
 - [Planes](docs/PLANES_Y_SUSCRIPCIONES.md), [entitlements](docs/ENTITLEMENTS.md) y [cobros SaaS](docs/FACTURACION_SAAS.md)
 - [Plantillas de correo](docs/PLANTILLAS_CORREO.md), [worker](docs/TAREAS_PROGRAMADAS.md) y [soporte](docs/SOPORTE_TECNICO.md)
 

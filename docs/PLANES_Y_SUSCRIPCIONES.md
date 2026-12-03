@@ -25,3 +25,4 @@ Desde Superadmin, abre **Planes** y publica una versión. Asigna el plan en el a
 
 Una solicitud de cambio de plan requiere decisión administrativa. Los cambios programados fijan la versión autorizada. Si al ejecutar el cambio el negocio supera límites o existe un cobro de renovación pendiente, se registra como bloqueado. No se aplican cargos automáticos ni prorrateos.
 
+El límite de almacenamiento se aplica desde la versión contratada. Un cambio a una cuota inferior al consumo se bloquea y permite que el negocio libere espacio antes de una nueva solicitud. [Control de almacenamiento](CONTROL_ALMACENAMIENTO.md)

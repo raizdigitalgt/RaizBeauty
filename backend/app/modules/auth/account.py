@@ -11,7 +11,7 @@ from app.database.base import utcnow
 from app.dependencies.access import DB, Account
 from app.modules.audit.service import audit
 from app.modules.auth.delivery import deliver
-from app.modules.auth.invitations import valid_invitation
+from app.modules.auth.invitations import invitation_roles, valid_invitation
 from app.modules.auth.models import (
     EmailVerificationToken,
     MFARecoveryCode,
@@ -37,7 +37,8 @@ from app.modules.auth.service import (
     throttle,
     verify_factor,
 )
-from app.modules.commercial.service import ensure_slot
+from app.modules.commercial.service import ensure_slot, notify_trial_start, subscription
+from app.modules.communications.service import queue_tenant
 from app.modules.roles.policy import platform_mfa_required
 from app.modules.users.models import User
 
@@ -156,8 +157,11 @@ def accept_invitation(body: InvitationAcceptance, request: Request, db: DB):
         user.password_hash = passwords.hash(body.password)
         user.verified_at = utcnow()
     row.used_at = utcnow()
+    queue_tenant(db, tenant.id, "welcome", row.id, user_ids=[user.id])
     member.active = True
     member.accepted_at = member.accepted_at or utcnow()
+    if any(role.code == "OWNER" for role in invitation_roles(db, member)):
+        notify_trial_start(db, subscription(db, tenant.id), user_ids=[user.id])
     audit(
         db,
         request,

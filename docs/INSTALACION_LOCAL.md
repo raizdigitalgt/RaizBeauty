@@ -21,5 +21,7 @@ docker compose exec backend python -m app.cli create-superadmin
 docker compose exec backend python -m app.cli demo
 ```
 
-El volumen `raiz-data` conserva la base y el buzón local. Los archivos del buzón se generan dentro de `/srv/raiz/var/mail` en el contenedor. Los puertos se publican en loopback.
+El volumen `raiz-data` conserva SQLite, incluidos los archivos WAL, y el buzón local. Backend y worker montan el mismo volumen privado. `raiz-backups` conserva los archivos cifrados bajo `/var/lib/raizbeauty/backups`. Los procesos se ejecutan como usuarios sin privilegios y los puertos publicados quedan en loopback. Al reutilizar volúmenes antiguos, revisa que pertenezcan al usuario del nuevo contenedor antes de iniciar. Los respaldos y la base requieren volúmenes separados.
+
+Compose espera a que el backend aplique migraciones y esté listo antes de iniciar frontend y worker. En Ubuntu, configura un proxy HTTPS para el frontend, usa el origen público exacto en `APP_ORIGIN`, guarda `.env` con acceso restringido y verifica el reinicio y los tres health checks con `docker compose ps`. Ejecuta una restauración aislada antes de usar datos reales. En la verificación de esta fase se validó la configuración estática de Compose. La ejecución de contenedores requiere un daemon operativo.
 

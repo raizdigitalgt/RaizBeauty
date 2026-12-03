@@ -147,7 +147,7 @@ def create_payment(db, document, data, actor):
         currency=document.currency,
         state="PENDING",
         paid_at=paid_at,
-        attachment_id=store_file(db, document.tenant_id, data.attachment)
+        attachment_id=store_file(db, document.tenant_id, data.attachment, "payments")
         if data.attachment
         else None,
         **data.model_dump(exclude={"document_id", "paid_at", "attachment"}),

@@ -19,7 +19,9 @@ import {
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { useState, type CSSProperties } from "react";
+import { useState } from "react";
+import { appearanceTokens } from "@/lib/appearance";
+import { useAppearance } from "@/providers/appearance";
 import { toast } from "sonner";
 import { Brand, Empty, Skeleton } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -44,33 +46,6 @@ import { platformNav, tenantNav } from "./navigation";
 type Area = "platform" | "tenant";
 const bases = { platform: "/superadmin", tenant: "/app" };
 
-function Accent({
-  theme,
-}: {
-  theme?: { primary_color: string; secondary_color: string };
-}): CSSProperties {
-  if (!theme) return {};
-  const accessible = (hex: string, fallback: string) => {
-    const linear = hex
-      .slice(1)
-      .match(/../g)
-      ?.map((value) => {
-        const channel = parseInt(value, 16) / 255;
-        return channel <= 0.04045
-          ? channel / 12.92
-          : ((channel + 0.055) / 1.055) ** 2.4;
-      });
-    if (!linear) return fallback;
-    const luminance =
-      linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
-    return luminance >= 0.34 ? hex : fallback;
-  };
-  return {
-    "--primary": accessible(theme.primary_color, "#b784f5"),
-    "--accent": accessible(theme.secondary_color, "#d4b5ff"),
-  } as CSSProperties;
-}
-
 function Shell({ me, area }: { me: Me; area: Area }) {
   const base = bases[area];
   const pathname = usePathname();
@@ -93,6 +68,8 @@ function Shell({ me, area }: { me: Me; area: Area }) {
   const [query, setQuery] = useState("");
   const [switching, setSwitching] = useState(false);
   const auth = useSessionActions();
+  const { data: appearance } = useAppearance();
+  const platformAppearance = area === "platform" ? appearance : undefined;
   const groups = area === "platform" ? platformNav : tenantNav;
   const items = groups.flatMap((group) => group.items);
   const current = items.find((item) => item.id === route);
@@ -103,13 +80,17 @@ function Shell({ me, area }: { me: Me; area: Area }) {
   const theme = useQuery({
     queryKey: [scope, "theme"],
     queryFn: () =>
-      workspaceApi<{ primary_color: string; secondary_color: string }>(
-        scope,
-        "/tenant/theme",
-      ),
+      workspaceApi<{
+        primary_color: string;
+        secondary_color: string;
+        name: string;
+        logo_url: string | null;
+      }>(scope, "/tenant/theme"),
     enabled:
       area === "tenant" && me.permissions.includes("tenant.dashboard.view"),
   });
+  const tenantLogo = theme.data?.logo_url ?? me.tenant?.logo_url;
+  const tenantName = theme.data?.name ?? me.tenant?.name;
   const inboxAllowed = me.permissions.includes(area + ".notifications.view");
   const unread = useQuery({
     queryKey: [scope, "notifications-unread"],
@@ -174,19 +155,28 @@ function Shell({ me, area }: { me: Me; area: Area }) {
   return (
     <div
       className={"workspace" + (collapsed ? " collapsed" : "")}
-      style={Accent({ theme: theme.data })}
+      style={appearanceTokens(
+        platformAppearance?.accent ?? theme.data?.primary_color,
+        platformAppearance?.secondary ?? theme.data?.secondary_color,
+      )}
     >
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <Brand compact={collapsed} />
+          <Brand
+            compact={collapsed}
+            name={platformAppearance?.platform_name}
+            company={platformAppearance?.commercial_name}
+            logo={platformAppearance?.logo_url}
+          />
         </div>
         <div className="workspace-label">
           <span className="workspace-icon">
-            {me.tenant?.logo_url ? (
+            {tenantLogo ? (
               <Image
-                src={me.tenant.logo_url}
+                src={tenantLogo}
                 alt=""
                 height={28}
+                className="branding-image"
                 width={28}
                 unoptimized
                 referrerPolicy="no-referrer"
@@ -198,7 +188,11 @@ function Shell({ me, area }: { me: Me; area: Area }) {
             )}
           </span>
           <span className="workspace-label-text">
-            <strong>{me.tenant?.name ?? "Raíz Digital"}</strong>
+            <strong>
+              {tenantName ??
+                platformAppearance?.commercial_name ??
+                "Raíz Digital"}
+            </strong>
             <small>{area === "platform" ? "Plataforma" : "Negocio"}</small>
           </span>
         </div>
@@ -228,7 +222,11 @@ function Shell({ me, area }: { me: Me; area: Area }) {
         drawer
       >
         <div className="sidebar-brand">
-          <Brand />
+          <Brand
+            name={platformAppearance?.platform_name}
+            company={platformAppearance?.commercial_name}
+            logo={platformAppearance?.logo_url}
+          />
         </div>
         {nav(() => setMobile(false))}
       </Dialog>
@@ -244,7 +242,7 @@ function Shell({ me, area }: { me: Me; area: Area }) {
             <Menu size={21} />
           </Button>
           <div className="breadcrumbs">
-            <span>{area === "platform" ? "Plataforma" : me.tenant?.name}</span>
+            <span>{area === "platform" ? "Plataforma" : tenantName}</span>
             <ChevronRight size={14} />
             <strong>{current?.label ?? "Módulo"}</strong>
           </div>

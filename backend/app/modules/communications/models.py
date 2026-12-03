@@ -63,3 +63,4 @@ class EmailDelivery(Base, Entity):
     actor_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     outcome: Mapped[str] = mapped_column(String(20))
     operation: Mapped[str] = mapped_column(String(40))
+    error_code: Mapped[str | None] = mapped_column(String(32))

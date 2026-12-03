@@ -316,14 +316,35 @@ const sections: Record<string, { label: string; fields: Field[] }> = {
   appearance: {
     label: "Apariencia",
     fields: [
-      { key: "logo_url", label: "Logotipo", type: "url", nullable: true },
+      {
+        key: "login_logo_url",
+        label: "Logotipo de acceso",
+        type: "url",
+        nullable: true,
+      },
       {
         key: "login_image_url",
         label: "Imagen de acceso",
         type: "url",
         nullable: true,
       },
-      { key: "accent", label: "Acento", type: "color", initial: "#b784f5" },
+      {
+        key: "accent",
+        label: "Color principal",
+        type: "color",
+        initial: "#b784f5",
+      },
+      {
+        key: "secondary",
+        label: "Color secundario",
+        type: "color",
+        initial: "#d4b5ff",
+      },
+      {
+        key: "slogan",
+        label: "Eslogan",
+        initial: "La belleza de tener todo bajo control.",
+      },
       {
         key: "welcome",
         label: "Texto de bienvenida",
@@ -473,6 +494,24 @@ export function SettingsPanel({ can }: { can: Can }) {
               Editar ajustes
             </Button>
           </div>
+          {tab === "appearance" && (
+            <Button
+              variant="outline"
+              onClick={() =>
+                setAction({
+                  title: "Restaurar apariencia predeterminada",
+                  run: () =>
+                    mutate(
+                      "platform",
+                      "/platform/settings/appearance",
+                      "DELETE",
+                    ),
+                })
+              }
+            >
+              Restaurar apariencia predeterminada
+            </Button>
+          )}
           <dl className="details-grid">
             {definition.fields.map((field) => (
               <div key={field.key}>
@@ -842,18 +881,68 @@ export function Sessions() {
   );
 }
 
-export function DeliveryHistory() {
+export function DeliveryHistory({ can }: { can: Can }) {
+  const [action, setAction] = useState<Action | null>(null);
   return (
-    <ListScreen
-      scope="platform"
-      path="/platform/email-deliveries"
-      title="Estado de envíos"
-      columns={[
-        { label: "Operación", render: (row) => string(row.operation) },
-        { label: "Fecha", render: (row) => date(row.created_at) },
-        { label: "Resultado", render: (row) => <Badge value={row.outcome} /> },
-      ]}
-    />
+    <>
+      <ListScreen
+        scope="platform"
+        path="/platform/email-outbox"
+        title="Cola de correo"
+        columns={[
+          { label: "Plantilla", render: (row) => string(row.template) },
+          { label: "Estado", render: (row) => <Badge value={row.state} /> },
+          { label: "Intentos", render: (row) => string(row.attempts) },
+          {
+            label: "Próximo intento",
+            render: (row) =>
+              ["PENDING", "SENDING"].includes(string(row.state))
+                ? date(row.next_attempt)
+                : "—",
+          },
+        ]}
+      />
+      <ListScreen
+        scope="platform"
+        path="/platform/email-deliveries"
+        title="Estado de envíos"
+        columns={[
+          { label: "Operación", render: (row) => string(row.operation) },
+          { label: "Fecha", render: (row) => date(row.created_at) },
+          {
+            label: "Resultado",
+            render: (row) => <Badge value={row.outcome} />,
+          },
+          {
+            label: "Código de error",
+            render: (row) => string(row.error_code) || "—",
+          },
+        ]}
+        actions={(row) =>
+          can("smtp.test") &&
+          row.queue_state === "FAILED" && (
+            <Button
+              size="small"
+              variant="outline"
+              onClick={() =>
+                setAction({
+                  title: "Reintentar envío",
+                  run: () =>
+                    mutate(
+                      "platform",
+                      `/platform/email-deliveries/${row.id}/retry`,
+                      "POST",
+                    ),
+                })
+              }
+            >
+              Reintentar
+            </Button>
+          )
+        }
+      />
+      {action && <ActionDialog action={action} close={() => setAction(null)} />}
+    </>
   );
 }
 
@@ -867,6 +956,15 @@ export function SystemStatus() {
       </p>
     );
   const row = result.data;
+  const worker = row.worker as Data;
+  const smtp = row.smtp as Data;
+  const storage = row.storage as Data;
+  const workerState =
+    worker.status === "RUNNING"
+      ? "Operativo"
+      : worker.status === "DEGRADED"
+        ? "Con fallos"
+        : "Sin actividad reciente";
   return (
     <section className="panel padded">
       <h2>Estado del sistema</h2>
@@ -874,6 +972,52 @@ export function SystemStatus() {
         Versión {string(row.app_version)} · Migración {string(row.revision)} ·
         Último respaldo {date(row.latest_backup)}
       </p>
+      <dl className="details-grid">
+        <div>
+          <dt>Base de datos</dt>
+          <dd>{row.database === "ready" ? "Disponible" : "Sin respuesta"}</dd>
+        </div>
+        <div>
+          <dt>Almacenamiento privado</dt>
+          <dd>
+            {storage.status === "ready"
+              ? "Disponible"
+              : storage.status === "not_initialized"
+                ? "Por inicializar"
+                : "Sin acceso"}
+          </dd>
+        </div>
+        <div>
+          <dt>SMTP</dt>
+          <dd>
+            {smtp.enabled ? "Habilitado" : "Deshabilitado"}{" "}
+            {smtp.last_test ? <Badge value={smtp.last_test} /> : null}
+          </dd>
+        </div>
+        <div>
+          <dt>Worker</dt>
+          <dd>{workerState}</dd>
+        </div>
+        <div>
+          <dt>Última ejecución</dt>
+          <dd>{date(worker.last_run)}</dd>
+        </div>
+        <div>
+          <dt>Último ciclo exitoso</dt>
+          <dd>{date(worker.last_success_at)}</dd>
+        </div>
+        <div>
+          <dt>Próxima ejecución prevista</dt>
+          <dd>{date(worker.next_run)}</dd>
+        </div>
+        <div>
+          <dt>Pendientes / completadas / fallidas</dt>
+          <dd>
+            {string(worker.pending)} / {string(worker.completed)} /{" "}
+            {string(worker.failed)}
+          </dd>
+        </div>
+      </dl>
       {Array.isArray(row.jobs) && row.jobs.length ? (
         <ul className="activity-list">
           {(row.jobs as RecordRow[]).map((job) => (

@@ -4,6 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, LockKeyhole, Mail, ShieldCheck } from "lucide-react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -11,6 +12,8 @@ import { z } from "zod";
 import { Brand, Spinner } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { message, write, type Me } from "@/lib/api";
+import { appearanceTokens } from "@/lib/appearance";
+import { useAppearance } from "@/providers/appearance";
 
 const schema = z.object({
   identifier: z
@@ -36,6 +39,7 @@ export function destination(me: Me) {
 }
 
 export function Login() {
+  const { data: appearance } = useAppearance();
   const [visible, setVisible] = useState(false);
   const [needsCode, setNeedsCode] = useState(false);
   const [error, setError] = useState("");
@@ -68,35 +72,88 @@ export function Login() {
   }
 
   return (
-    <main className="login-layout">
-      <section className="login-brand-panel" aria-label="Raíz Beauty">
-        <Brand />
-        <div className="brand-orbit" aria-hidden="true">
-          <div />
-          <div />
-          <div />
-          <div />
-        </div>
+    <main
+      className="login-layout"
+      style={appearanceTokens(appearance?.accent, appearance?.secondary)}
+    >
+      <section
+        className="login-brand-panel"
+        aria-label={appearance?.platform_name ?? "Raíz Beauty"}
+      >
+        <Brand
+          name={appearance?.platform_name}
+          company={appearance?.commercial_name}
+          logo={appearance?.login_logo_url}
+        />
+        {appearance?.login_image_url ? (
+          <Image
+            src={appearance.login_image_url}
+            alt=""
+            width={480}
+            height={300}
+            className="login-custom-image"
+            unoptimized
+            referrerPolicy="no-referrer"
+          />
+        ) : (
+          <div className="brand-orbit" aria-hidden="true">
+            <div />
+            <div />
+            <div />
+            <div />
+          </div>
+        )}
         <div className="login-statement">
           <span className="eyebrow">TU ESPACIO DE TRABAJO</span>
           <p>
-            La belleza de tener
-            <br />
-            todo bajo <em>control.</em>
+            {appearance?.slogan &&
+            appearance.slogan !== "La belleza de tener todo bajo control." ? (
+              appearance.slogan
+            ) : (
+              <>
+                La belleza de tener
+                <br />
+                todo bajo <em>control.</em>
+              </>
+            )}
           </p>
         </div>
-        <span className="login-footer">Raíz Digital · Guatemala</span>
+        <span className="login-footer">
+          {[
+            appearance?.commercial_name ?? "Raíz Digital",
+            appearance?.support_email ||
+              appearance?.support_phone ||
+              "Guatemala",
+          ].join(" · ")}
+        </span>
       </section>
       <section className="login-form-panel">
         <div className="login-card">
           <div className="mobile-brand">
-            <Brand />
+            <Brand
+              name={appearance?.platform_name}
+              company={appearance?.commercial_name}
+              logo={appearance?.login_logo_url}
+            />
+            {appearance?.login_image_url && (
+              <Image
+                src={appearance.login_image_url}
+                alt=""
+                width={320}
+                height={120}
+                className="login-custom-image"
+                unoptimized
+                referrerPolicy="no-referrer"
+              />
+            )}
           </div>
           <span className="empty-icon">
             <ShieldCheck size={23} />
           </span>
           <h1>Iniciar sesión</h1>
-          <p className="muted">Ingresa a tu espacio de Raíz Beauty.</p>
+          <p className="muted">
+            {appearance?.welcome || "Ingresa a tu espacio de Raíz Beauty."}
+          </p>
           <form
             onSubmit={handleSubmit(submit)}
             noValidate

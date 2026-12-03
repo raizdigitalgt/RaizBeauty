@@ -1,12 +1,14 @@
 import argparse
 import time
 from datetime import timedelta
+from logging import ERROR
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.observability import operation_log
 from app.database import models  # noqa: F401
 from app.database.base import utcnow
 from app.database.connection import engine
@@ -25,11 +27,16 @@ from app.modules.commercial.service import (
     subscription,
 )
 from app.modules.communications.models import EmailDelivery, EmailOutbox
-from app.modules.communications.service import for_template, get_settings_row, send_configured
+from app.modules.communications.service import (
+    email_preference,
+    get_settings_row,
+    queue_tenant,
+    send_configured,
+)
 from app.modules.notifications.models import Notification
 from app.modules.notifications.service import recipients
 from app.modules.settings.models import PlatformSettings
-from app.modules.tenants.models import Tenant
+from app.modules.tenants.models import Tenant, TenantMembership
 from app.modules.users.models import User
 
 
@@ -52,7 +59,7 @@ def remind(db, job, row, code, title):
         return
     business = db.get(Tenant, row.tenant_id)
     event_template = {"GRACE_PERIOD": "grace", "EXPIRED": "expired", "PAST_DUE": "expired"}.get(
-        code, "renewal_due"
+        code, "trial_ending" if row.state == "TRIALING" else "renewal_due"
     )
     dates = row.period_end.date().isoformat()
     for user_id in recipients(db, row.tenant_id, owners=True):
@@ -66,25 +73,7 @@ def remind(db, job, row, code, title):
                 link="/app/suscripcion",
             )
         )
-        user = db.get(User, user_id)
-        subject, body = for_template(
-            db,
-            event_template,
-            {"negocio": business.name, "usuario": user.name, "vencimiento": dates},
-        )
-        db.add(
-            EmailOutbox(
-                tenant_id=row.tenant_id,
-                user_id=user_id,
-                dedup_key=key + ":" + user_id,
-                template=event_template,
-                subject=subject,
-                body=body,
-                state="PENDING",
-                attempts=0,
-                next_attempt=utcnow(),
-            )
-        )
+    queue_tenant(db, row.tenant_id, event_template, key, values={"vencimiento": dates})
 
 
 def commercial_tick(db, job, now):
@@ -163,35 +152,72 @@ def commercial_tick(db, job, now):
 
 def process_jobs(*, force=False):
     now = utcnow()
+    completed = True
     with Session(engine().execution_options(write=True), expire_on_commit=False) as db, db.begin():
         provision(db)
         query = select(ScheduledJob).where(ScheduledJob.enabled.is_(True)).with_for_update()
         if not force:
             query = query.where(ScheduledJob.due_at <= now)
         for job in db.scalars(query.order_by(ScheduledJob.key)):
-            if job.key == "subscriptions":
-                commercial_tick(db, job, now)
-                job.due_at = now + timedelta(minutes=5)
-            elif job.key == "backup":
-                if dedup(db, job, "backup:" + now.date().isoformat()):
-                    make_backup(db)
-                    boundary = retention_boundary(db, now)
-                    for row in db.scalars(
-                        select(BackupRecord).where(
-                            BackupRecord.deleted_at.is_(None), BackupRecord.created_at <= boundary
-                        )
-                    ):
-                        delete_expired(db, row, now)
-                        audit(
-                            db, None, "platform.backup_retention_removed", "backup", record=row.id
-                        )
-                job.due_at = now + timedelta(days=1)
+            try:
+                with db.begin_nested():
+                    run_job(db, job, now)
+                job.last_success_at, job.last_outcome = now, "DONE"
+            except Exception as failure:
+                completed = False
+                job.last_outcome = "FAILED"
+                job.due_at = now + timedelta(minutes=1)
+                db.add(
+                    JobExecution(
+                        job_id=job.id,
+                        dedup_key=f"failure:{job.id}:{now.isoformat()}",
+                        outcome="FAILED",
+                    )
+                )
+                operation_log(
+                    "job_failed", level=ERROR, job=job.key, error_type=type(failure).__name__
+                )
             job.last_run = now
+    return completed
+
+
+def run_job(db, job, now):
+    if job.key == "subscriptions":
+        commercial_tick(db, job, now)
+        job.due_at = now + timedelta(minutes=5)
+    elif job.key == "backup":
+        if dedup(db, job, "backup:" + now.date().isoformat()):
+            make_backup(db)
+            boundary = retention_boundary(db, now)
+            for row in db.scalars(
+                select(BackupRecord).where(
+                    BackupRecord.deleted_at.is_(None), BackupRecord.created_at <= boundary
+                )
+            ):
+                delete_expired(db, row, now)
+                audit(db, None, "platform.backup_retention_removed", "backup", record=row.id)
+        job.due_at = now + timedelta(days=1)
+
+
+def heartbeat(outcome):
+    now = utcnow()
+    with Session(engine().execution_options(write=True)) as db, db.begin():
+        row = db.scalar(select(ScheduledJob).where(ScheduledJob.key == "worker").with_for_update())
+        if row is None:
+            row = ScheduledJob(key="worker", enabled=False, due_at=now)
+            db.add(row)
+        row.last_run = now
+        row.last_outcome = outcome
+        if outcome in {"DONE", "MANUAL"}:
+            row.last_success_at = now
 
 
 def deliver_outbox(limit=20):
     # Lease messages for five minutes before releasing the write transaction.
+    deadline = time.monotonic() + 60
     for _ in range(limit):
+        if time.monotonic() >= deadline:
+            return
         with (
             Session(engine().execution_options(write=True), expire_on_commit=False) as db,
             db.begin(),
@@ -213,8 +239,28 @@ def deliver_outbox(limit=20):
             if row is None:
                 return
             user = db.get(User, row.user_id)
-            if not user or not user.active:
-                row.state = "FAILED"
+            member = not row.tenant_id or db.scalar(
+                select(TenantMembership.id).where(
+                    TenantMembership.tenant_id == row.tenant_id,
+                    TenantMembership.user_id == row.user_id,
+                    TenantMembership.active.is_(True),
+                )
+            )
+            if (
+                not user
+                or not user.active
+                or not member
+                or not email_preference(db, row.tenant_id, row.template)
+            ):
+                row.state = "SKIPPED"
+                db.add(
+                    EmailDelivery(
+                        outbox_id=row.id,
+                        operation="WORKER",
+                        outcome="SKIPPED",
+                        error_code="RECIPIENT_UNAVAILABLE",
+                    )
+                )
                 continue
             row.state = "SENDING"
             row.attempts += 1
@@ -238,24 +284,57 @@ def deliver_outbox(limit=20):
             if record.attempts == row.attempts and record.state == "SENDING":
                 record.state = result if result == "SENT" or record.attempts >= 5 else "PENDING"
                 record.next_attempt = utcnow() + timedelta(minutes=min(60, 2**record.attempts))
-            db.add(EmailDelivery(outbox_id=row.id, operation="WORKER", outcome=result))
+            db.add(
+                EmailDelivery(
+                    outbox_id=row.id,
+                    operation="WORKER",
+                    outcome=result,
+                    error_code="SMTP_UNAVAILABLE" if result == "FAILED" else None,
+                )
+            )
+
+
+def run_cycle(force=False, *, manual=False):
+    try:
+        completed = process_jobs(force=force)
+        deliver_outbox()
+    except Exception:
+        heartbeat("FAILED")
+        raise
+    heartbeat(("MANUAL" if manual else "DONE") if completed else "FAILED")
+
+
+def healthy():
+    with Session(engine()) as db:
+        row = db.scalar(select(ScheduledJob).where(ScheduledJob.key == "worker"))
+        if not row or row.last_outcome != "DONE" or row.last_run <= utcnow() - timedelta(minutes=2):
+            return False
+        return (
+            db.scalar(
+                select(ScheduledJob.id)
+                .where(ScheduledJob.enabled.is_(True), ScheduledJob.last_outcome == "FAILED")
+                .limit(1)
+            )
+            is None
+        )
 
 
 def main():
     parser = argparse.ArgumentParser(description="Procesamiento comercial de Raíz Beauty")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--health", action="store_true")
     args = parser.parse_args()
+    if args.health:
+        raise SystemExit(0 if healthy() else 1)
     if args.once:
-        process_jobs(force=args.force)
-        deliver_outbox()
+        run_cycle(force=args.force, manual=True)
         return
     while True:
         try:
-            process_jobs(force=args.force)
-            deliver_outbox()
-        except HTTPException:
-            print("El worker encontró una tarea que requiere atención.", flush=True)
+            run_cycle(force=args.force)
+        except Exception as failure:
+            operation_log("worker_failed", level=ERROR, error_type=type(failure).__name__)
         time.sleep(30)
 
 

@@ -2,18 +2,20 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 from sqlalchemy import or_, select
 
 from app.dependencies.access import DB, available_branches, require_tenant
 from app.modules.audit.models import AuditLog
 from app.modules.audit.service import audit, event_view, events
-from app.modules.commercial.service import ensure_slot
+from app.modules.commercial.service import ensure_slot, feature_view, locked_tenant, subscription
 from app.modules.notifications.models import Notification
 from app.modules.notifications.router import own_notifications
 from app.modules.tenants.models import Branch, Tenant, TenantSettings
 from app.modules.tenants.schemas import BranchCreate, BranchPatch, Branding, Profile
 from app.modules.tenants.service import branch_view, change, count, fields, tenant_view
 from app.shared.api import Page, required
+from app.shared.files import Attachment, PrivateFile, delete_file, store_file
 
 router = APIRouter(prefix="/tenant", tags=["Negocio"])
 public = APIRouter(prefix="/public", tags=["Portal público"])
@@ -21,7 +23,10 @@ Pagination = Annotated[Page, Depends()]
 
 
 def branding_view(row):
-    return fields(row, ("primary_color", "secondary_color"))
+    return {
+        **fields(row, ("primary_color", "secondary_color", "commercial_email")),
+        "managed_logo": bool(row.logo_file_id),
+    }
 
 
 def branding_row(db, context):
@@ -40,7 +45,14 @@ def dashboard(db: DB, context=require_tenant("tenant.dashboard.view")):
 
 @router.get("/theme")
 def theme(db: DB, context=require_tenant("tenant.dashboard.view")):
-    return branding_view(branding_row(db, context))
+    row = branding_row(db, context)
+    return {
+        **fields(row, ("primary_color", "secondary_color")),
+        "name": context.tenant.name,
+        "logo_url": f"/api/v1/public/logos/{row.logo_file_id}"
+        if row.logo_file_id
+        else context.tenant.logo_url,
+    }
 
 
 @router.get("/profile")
@@ -74,6 +86,41 @@ def patch_settings(
     audit(
         db, request, "tenant.settings_updated", "settings", record=row.id, **context.audit_kwargs()
     )
+    db.commit()
+    return branding_view(row)
+
+
+@router.put("/settings/logo")
+def replace_logo(
+    body: Attachment, request: Request, db: DB, context=require_tenant("tenant.settings.manage")
+):
+    locked_tenant(db, context.id)
+    contract = subscription(db, context.id)
+    if contract and not any(
+        entry["available"] and entry["code"] == "advanced_branding"
+        for entry in feature_view(db, contract)
+    ):
+        raise HTTPException(403, "El plan no incluye la carga de un logotipo propio.")
+    row = branding_row(db, context)
+    previous = row.logo_file_id
+    if previous:
+        row.logo_file_id = None
+        db.flush()
+        delete_file(db, context.id, previous)
+    row.logo_file_id = store_file(db, context.id, body, "logos")
+    audit(db, request, "tenant.logo_updated", "settings", record=row.id, **context.audit_kwargs())
+    db.commit()
+    return branding_view(row)
+
+
+@router.delete("/settings/logo")
+def remove_logo(request: Request, db: DB, context=require_tenant("tenant.settings.manage")):
+    locked_tenant(db, context.id)
+    row = branding_row(db, context)
+    previous = required(row.logo_file_id)
+    row.logo_file_id = None
+    delete_file(db, context.id, previous)
+    audit(db, request, "tenant.logo_removed", "settings", record=row.id, **context.audit_kwargs())
     db.commit()
     return branding_view(row)
 
@@ -198,4 +245,33 @@ def public_business(slug: str, db: DB):
             )
         )
     )
-    return fields(row, ("name", "slug", "logo_url"))
+    appearance = required(
+        db.scalar(select(TenantSettings).where(TenantSettings.tenant_id == row.id))
+    )
+    return {
+        **fields(row, ("name", "slug", "email", "phone", "address")),
+        **fields(appearance, ("primary_color", "secondary_color")),
+        "logo_url": f"/api/v1/public/logos/{appearance.logo_file_id}"
+        if appearance.logo_file_id
+        else row.logo_url,
+    }
+
+
+@public.get("/logos/{identifier}")
+def public_logo(identifier: UUID, db: DB):
+    row = required(
+        db.scalar(
+            select(PrivateFile)
+            .join(TenantSettings, TenantSettings.tenant_id == PrivateFile.tenant_id)
+            .join(Tenant, Tenant.id == PrivateFile.tenant_id)
+            .where(
+                PrivateFile.id == str(identifier),
+                PrivateFile.category == "logos",
+                TenantSettings.logo_file_id == PrivateFile.id,
+                Tenant.status == "ACTIVE",
+            )
+        )
+    )
+    return Response(
+        row.content, media_type=row.media_type, headers={"Content-Security-Policy": "sandbox"}
+    )

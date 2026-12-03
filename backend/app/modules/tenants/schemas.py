@@ -137,6 +137,7 @@ Color = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
 class Branding(Patch):
     primary_color: Color | None = None
     secondary_color: Color | None = None
+    commercial_email: bool | None = None
 
 
 class RoleCreate(Input):

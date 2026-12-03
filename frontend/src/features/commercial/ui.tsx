@@ -32,6 +32,8 @@ export type Action = {
 };
 
 const labels: Record<string, string> = {
+  SENDING: "En proceso",
+  SKIPPED: "Omitido",
   UNASSIGNED: "Pendiente de asignación",
   ACTIVE: "Activo",
   INACTIVE: "Inactivo",

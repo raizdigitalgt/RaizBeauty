@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { NotificationsPanel } from "@/features/commercial/administration";
 import { PlatformBilling } from "@/features/commercial/billing";
+import { BusinessStorage } from "@/features/commercial/storage";
 import { PlatformSubscriptions } from "@/features/commercial/subscriptions";
 import { SupportPanel } from "@/features/commercial/support";
 import {
@@ -408,7 +409,10 @@ export function BusinessDetails({
         </section>
       )}
       {tab === "Suscripción" && (
-        <PlatformSubscriptions can={can} tenantId={id} />
+        <>
+          <BusinessStorage id={id} />
+          <PlatformSubscriptions can={can} tenantId={id} />
+        </>
       )}
       {tab === "Pagos" && (
         <>

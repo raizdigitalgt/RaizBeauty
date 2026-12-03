@@ -9,13 +9,14 @@ from app.dependencies.access import DB, require_platform, require_tenant
 from app.modules.audit.service import audit
 from app.modules.commercial.models import PlanVersion, Subscription
 from app.modules.commercial.service import locked_tenant, model_view, subscription
+from app.modules.communications.service import queue_tenant
 from app.modules.notifications.service import notify_owners
 from app.modules.roles.policy import platform_roles, role_permissions
 from app.modules.support.models import Ticket, TicketEvent, TicketMessage
 from app.modules.tenants.models import Tenant
 from app.modules.users.models import User
 from app.shared.api import Input, Page, required
-from app.shared.files import Attachment, download_file, store_file
+from app.shared.files import Attachment, delete_file, download_file, store_file
 
 platform = APIRouter(prefix="/platform/support/tickets", tags=["Soporte"])
 tenant = APIRouter(prefix="/tenant/support/tickets", tags=["Soporte del negocio"])
@@ -66,7 +67,9 @@ def add_message(db, row, body, actor, *, staff=False):
         body=body.body,
         internal=getattr(body, "internal", False),
         platform=staff,
-        attachment_id=store_file(db, row.tenant_id, body.attachment) if body.attachment else None,
+        attachment_id=store_file(db, row.tenant_id, body.attachment, "support")
+        if body.attachment
+        else None,
     )
     db.add(message)
     db.flush()
@@ -78,16 +81,19 @@ def change_state(db, row, state, actor):
         return
     if state not in TRANSITIONS[row.state]:
         raise HTTPException(409, "La transición de soporte no está permitida.")
-    db.add(
-        TicketEvent(
-            tenant_id=row.tenant_id,
-            ticket_id=row.id,
-            actor_id=actor,
-            previous=row.state,
-            state=state,
-        )
+    entry = TicketEvent(
+        tenant_id=row.tenant_id,
+        ticket_id=row.id,
+        actor_id=actor,
+        previous=row.state,
+        state=state,
     )
+    db.add(entry)
     row.state = state
+    if state == "RESOLVED":
+        db.flush()
+        queue_tenant(db, row.tenant_id, "support_resolved", entry.id, user_ids=[row.opened_by])
+        notify_owners(db, row.tenant_id, "Ticket resuelto", row.subject, "SUPPORT", "/app/soporte")
 
 
 def finish(db, request, row, actor, action):
@@ -95,7 +101,7 @@ def finish(db, request, row, actor, action):
     db.commit()
 
 
-def ticket_view(db, row, *, detail=False, staff=False):
+def ticket_view(db, row, *, detail=False, staff=False, viewer=None):
     payload = model_view(row, *(() if staff else ("opened_by", "assigned_to")))
     if staff:
         payload["business"] = db.get(Tenant, row.tenant_id).name
@@ -107,7 +113,11 @@ def ticket_view(db, row, *, detail=False, staff=False):
             query = query.where(TicketMessage.internal.is_(False))
         messages = list(db.scalars(query.order_by(TicketMessage.created_at, TicketMessage.id)))
         payload["messages"] = [
-            {**model_view(item, "actor_id"), "author": db.get(User, item.actor_id).name}
+            {
+                **model_view(item, "actor_id"),
+                "author": db.get(User, item.actor_id).name,
+                "own_attachment": bool(item.attachment_id and item.actor_id == viewer),
+            }
             for item in messages
         ]
         if staff:
@@ -210,6 +220,7 @@ def staff_reply(
         raise HTTPException(409, "Abre el ticket antes de responder.")
     entry = add_message(db, row, body, account.user.id, staff=True)
     if not body.internal:
+        queue_tenant(db, row.tenant_id, "support_reply", entry.id, user_ids=[row.opened_by])
         notify_owners(
             db, row.tenant_id, "Respuesta de soporte", row.subject, "SUPPORT", "/app/soporte"
         )
@@ -255,13 +266,16 @@ def open_ticket(
     db.flush()
     add_message(db, row, body, actor)
     db.add(TicketEvent(tenant_id=row.tenant_id, ticket_id=row.id, actor_id=actor, state="OPEN"))
+    queue_tenant(db, row.tenant_id, "support_created", row.id, user_ids=[actor])
     finish(db, request, row, actor, "tenant.support_created")
     return ticket_view(db, row, detail=True)
 
 
 @tenant.get("/{identifier}")
 def detail_tenant(identifier: UUID, db: DB, context=require_tenant("tenant.support.view")):
-    return ticket_view(db, get_ticket(db, identifier, context), detail=True)
+    return ticket_view(
+        db, get_ticket(db, identifier, context), detail=True, viewer=context.identity.user.id
+    )
 
 
 @tenant.patch("/{identifier}")
@@ -298,7 +312,7 @@ def customer_reply(
     return model_view(entry, "actor_id")
 
 
-def ticket_file(db, ticket, identifier, staff=False):
+def ticket_message(db, ticket, identifier, staff=False):
     query = select(TicketMessage).where(
         TicketMessage.id == str(identifier),
         TicketMessage.ticket_id == ticket.id,
@@ -306,19 +320,61 @@ def ticket_file(db, ticket, identifier, staff=False):
     )
     if not staff:
         query = query.where(TicketMessage.internal.is_(False))
-    entry = required(db.scalar(query))
-    return download_file(db, ticket.tenant_id, entry.attachment_id)
+    return required(db.scalar(query))
 
 
 @platform.get("/{identifier}/messages/{message_id}/attachment")
 def staff_file(
     identifier: UUID, message_id: UUID, db: DB, _account=require_platform("platform.support.view")
 ):
-    return ticket_file(db, get_ticket(db, identifier), message_id, staff=True)
+    ticket = get_ticket(db, identifier)
+    return download_file(
+        db, ticket.tenant_id, ticket_message(db, ticket, message_id, staff=True).attachment_id
+    )
 
 
 @tenant.get("/{identifier}/messages/{message_id}/attachment")
 def own_file(
     identifier: UUID, message_id: UUID, db: DB, context=require_tenant("tenant.support.view")
 ):
-    return ticket_file(db, get_ticket(db, identifier, context), message_id)
+    ticket = get_ticket(db, identifier, context)
+    return download_file(db, ticket.tenant_id, ticket_message(db, ticket, message_id).attachment_id)
+
+
+def remove_ticket_attachment(db, request, ticket, entry, actor):
+    identifier = required(entry.attachment_id)
+    entry.attachment_id = None
+    db.flush()
+    delete_file(db, ticket.tenant_id, identifier)
+    finish(db, request, ticket, actor, "support.attachment_removed")
+    return {"removed": True}
+
+
+@platform.delete("/{identifier}/messages/{message_id}/attachment")
+def delete_staff_file(
+    identifier: UUID,
+    message_id: UUID,
+    db: DB,
+    request: Request,
+    account=require_platform("platform.support.manage"),
+):
+    ticket = get_ticket(db, identifier, lock=True)
+    entry = ticket_message(db, ticket, message_id, staff=True)
+    return remove_ticket_attachment(db, request, ticket, entry, account.user.id)
+
+
+@tenant.delete("/{identifier}/messages/{message_id}/attachment")
+def delete_own_file(
+    identifier: UUID,
+    message_id: UUID,
+    db: DB,
+    request: Request,
+    context=require_tenant("tenant.support.reply"),
+):
+    locked_tenant(db, context.id)
+    ticket = get_ticket(db, identifier, context)
+    entry = ticket_message(db, ticket, message_id)
+    actor = context.identity.user.id
+    if entry.actor_id != actor:
+        raise HTTPException(403, "Solo puedes eliminar un adjunto que hayas cargado.")
+    return remove_ticket_attachment(db, request, ticket, entry, actor)

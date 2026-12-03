@@ -142,6 +142,8 @@ def ensure_slot(db, tenant_id, resource, *, exclude_member=None):
 
 
 def validate_limits(db, tenant_id, version):
+    from app.shared.files import storage_usage
+
     used = usage(db, tenant_id)
     excess = [
         f"{resource}: {used[resource]} de {limit}"
@@ -150,6 +152,9 @@ def validate_limits(db, tenant_id, version):
     ]
     if used["branches"] > 1 and "multi_branch" not in version.features:
         excess.append("varias sucursales sin la funcionalidad multisucursal")
+    storage = storage_usage(db, tenant_id, version.limits.get("storage_mb"))
+    if storage["limit_bytes"] is not None and storage["used_bytes"] > storage["limit_bytes"]:
+        excess.append("almacenamiento superior al límite del plan")
     if excess:
         raise HTTPException(
             409, "Resuelve los recursos excedentes antes del cambio (" + ", ".join(excess) + ")."
@@ -182,16 +187,48 @@ def contract(row):
 
 
 def event(db, row, action, actor, previous=None, reason=""):
-    db.add(
-        SubscriptionEvent(
-            tenant_id=row.tenant_id,
-            subscription_id=row.id,
-            actor_id=actor,
-            action=action,
-            previous=previous or {},
-            current=contract(row),
-            reason=reason,
-        )
+    entry = SubscriptionEvent(
+        tenant_id=row.tenant_id,
+        subscription_id=row.id,
+        actor_id=actor,
+        action=action,
+        previous=previous or {},
+        current=contract(row),
+        reason=reason,
+    )
+    db.add(entry)
+    code = {"RENEWED": "renewed", "REACTIVATED": "reactivated", "SUSPENDED": "suspended"}.get(
+        action
+    )
+    if action == "CREATED" and row.trial_end:
+        notify_trial_start(db, row)
+    elif code and not db.get(Tenant, row.tenant_id).is_demo:
+        db.flush()
+        notify_lifecycle(db, row, code, entry.id)
+
+
+def notify_trial_start(db, row, *, user_ids=None):
+    if (
+        row
+        and effective_state(row, utcnow()) == "TRIALING"
+        and not db.get(Tenant, row.tenant_id).is_demo
+    ):
+        notify_lifecycle(db, row, "trial_started", row.id, user_ids=user_ids)
+
+
+def notify_lifecycle(db, row, code, key, *, user_ids=None):
+    from app.modules.communications.service import queue_tenant
+
+    queue_tenant(
+        db,
+        row.tenant_id,
+        code,
+        key,
+        values={
+            "vencimiento": row.period_end.date().isoformat(),
+            "plan": db.get(Plan, row.plan_id).name,
+        },
+        user_ids=user_ids,
     )
 
 

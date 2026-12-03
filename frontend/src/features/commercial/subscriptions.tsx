@@ -9,6 +9,7 @@ import { Dialog } from "@/components/ui/dialog";
 import type { Page } from "@/lib/api";
 import { message } from "@/lib/api";
 import { availableVersions, cycles, reasons } from "./plans";
+import { StorageIndicator, type Storage } from "./storage";
 import {
   ActionDialog,
   Badge,
@@ -206,6 +207,7 @@ export function PlatformSubscriptions({
                       },
                       ...reasons,
                     ])}
+                    {offer("Suspender suscripción", "/suspend", reasons)}
                     {offer("Cancelar suscripción", "/cancel", reasons)}
                   </>
                 ))}
@@ -302,6 +304,7 @@ type Feature = {
   available: boolean;
 };
 type Usage = {
+  storage: Storage;
   used: Record<string, number>;
   limits: Record<string, number | null>;
   available: Record<string, number | null>;
@@ -424,6 +427,7 @@ export function TenantSubscription({
                   />
                 </section>
               )}
+              {usage.data && <StorageIndicator storage={usage.data.storage} />}
               {assigned && (
                 <section className="panel padded">
                   <h2>Uso y límites</h2>
@@ -620,15 +624,24 @@ export function TenantSubscription({
               path="/tenant/payments"
               title="Historial de pagos"
               columns={paymentColumns}
-              actions={(payment) =>
-                payment.state === "CONFIRMED" && (
-                  <DownloadLink
-                    path={"/tenant/payments/" + payment.id + "/pdf"}
-                  >
-                    Comprobante
-                  </DownloadLink>
-                )
-              }
+              actions={(payment) => (
+                <>
+                  {payment.has_attachment === true && (
+                    <DownloadLink
+                      path={"/tenant/payments/" + payment.id + "/attachment"}
+                    >
+                      Adjunto
+                    </DownloadLink>
+                  )}
+                  {payment.state === "CONFIRMED" && (
+                    <DownloadLink
+                      path={"/tenant/payments/" + payment.id + "/pdf"}
+                    >
+                      Comprobante
+                    </DownloadLink>
+                  )}
+                </>
+              )}
             />
           )}
         </>

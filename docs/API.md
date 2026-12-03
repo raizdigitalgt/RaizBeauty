@@ -49,3 +49,15 @@ El historial devuelve `status` y `delivery_status` por separado. `activation_lin
 
 El esquema OpenAPI lista mecanismos de consulta y mutación, sus parámetros y cuerpos. Para reportes se puede activar `demo=true` y consultar solo los negocios ficticios.
 
+## Estabilización de la Fase 2.1
+
+| Área | Operaciones bajo `/api/v1` |
+| --- | --- |
+| Apariencia pública | `GET /public/appearance`, `GET /public/logos/{id}`, `DELETE /platform/settings/appearance` |
+| Identidad del salón | `GET /tenant/theme`, `PUT /tenant/settings/logo`, `DELETE /tenant/settings/logo` |
+| Cuotas | `GET /tenant/subscription/usage`, `GET /platform/tenants/{id}/storage` |
+| Correo | `GET /platform/email-outbox`, `GET /platform/email-deliveries`, `POST /platform/email-deliveries/{id}/retry` |
+| Operaciones | `POST /platform/subscriptions/{id}/suspend`, `GET /platform/system`, `GET /health`, `GET /ready` |
+
+Las respuestas de la API incluyen `X-Request-ID` para diagnóstico. Las rutas públicas devuelven únicamente la información destinada al acceso público.
+

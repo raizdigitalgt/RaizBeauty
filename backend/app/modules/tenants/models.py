@@ -1,6 +1,13 @@
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    ForeignKeyConstraint,
+    String,
+    UniqueConstraint,
+    true,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base, Entity, Updated, UTCDateTime
@@ -42,6 +49,8 @@ class TenantSettings(Base, Updated):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), unique=True)
     primary_color: Mapped[str] = mapped_column(String(7), default="#B784F5")
     secondary_color: Mapped[str] = mapped_column(String(7), default="#D4B5FF")
+    logo_file_id: Mapped[str | None] = mapped_column(String(36))
+    commercial_email: Mapped[bool] = mapped_column(default=True, server_default=true())
 
 
 class Branch(Base, Updated, Contact):

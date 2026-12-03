@@ -12,6 +12,7 @@ WORKDIR /srv/raiz
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 API_BASE_URL=http://backend:8000 HOSTNAME=0.0.0.0
 COPY --from=build /srv/raiz/.next/standalone ./
 COPY --from=build /srv/raiz/.next/static ./.next/static
+USER node
 EXPOSE 3000
 CMD ["node", "server.js"]
 

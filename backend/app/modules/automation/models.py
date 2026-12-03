@@ -13,6 +13,8 @@ class ScheduledJob(Base, Updated):
     due_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
     last_run: Mapped[datetime | None] = mapped_column(UTCDateTime())
     enabled: Mapped[bool]
+    last_success_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    last_outcome: Mapped[str | None] = mapped_column(String(16))
 
 
 class JobExecution(Base, Entity):

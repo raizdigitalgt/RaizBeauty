@@ -191,6 +191,32 @@ export function SupportPanel({
                             Adjunto
                           </DownloadLink>
                         ) : null}
+                        {Boolean(entry.attachment_id) &&
+                          (staff
+                            ? can("support.manage")
+                            : entry.own_attachment === true &&
+                              can("support.reply")) && (
+                            <Button
+                              size="small"
+                              variant="outline"
+                              onClick={() =>
+                                setAction({
+                                  title: "Eliminar adjunto",
+                                  run: () =>
+                                    mutate(
+                                      scope,
+                                      endpoint +
+                                        "/messages/" +
+                                        entry.id +
+                                        "/attachment",
+                                      "DELETE",
+                                    ),
+                                })
+                              }
+                            >
+                              Eliminar adjunto
+                            </Button>
+                          )}
                       </div>
                     </li>
                   ))}

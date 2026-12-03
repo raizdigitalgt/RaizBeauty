@@ -45,8 +45,11 @@ from app.modules.commercial.service import (
     usage,
     validate_limits,
 )
+from app.modules.communications.service import queue_tenant
+from app.modules.notifications.service import notify_owners
 from app.modules.tenants.models import Tenant
 from app.shared.api import Page, required
+from app.shared.files import tenant_storage
 
 platform = APIRouter(prefix="/platform", tags=["Comercial SaaS"])
 tenant = APIRouter(prefix="/tenant/subscription", tags=["Suscripción del negocio"])
@@ -360,6 +363,35 @@ def reactivate(
     return subscription_view(db, row)
 
 
+@platform.post("/subscriptions/{identifier}/suspend")
+def suspend_commercial(
+    identifier: UUID,
+    body: Transition,
+    db: DB,
+    request: Request,
+    account=require_platform("platform.subscriptions.manage"),
+):
+    row = sub_record(db, identifier)
+    if row.state == "CANCELLED":
+        raise HTTPException(409, "La suscripción está cancelada.")
+    if row.state != "SUSPENDED":
+        before = contract(row)
+        row.state = "SUSPENDED"
+        event(db, row, "SUSPENDED", account.user.id, before, body.reason)
+        notify_owners(
+            db,
+            row.tenant_id,
+            "Suscripción suspendida",
+            "Consulta el estado de tu contrato.",
+            "COMMERCIAL",
+            "/app/suscripcion",
+        )
+        save_audit(
+            db, request, account.user.id, "platform.subscription_suspended", "subscription", row
+        )
+    return subscription_view(db, row)
+
+
 @platform.post("/subscriptions/{identifier}/extend")
 def extend(
     identifier: UUID,
@@ -408,6 +440,18 @@ def decide(
         entry.state = "SCHEDULED"
     else:
         apply_request(db, required(row), entry)
+    if entry.kind == "CHANGE":
+        code = "plan_approved" if body.approve else "plan_rejected"
+        label = "Cambio de plan aprobado" if body.approve else "Cambio de plan rechazado"
+        queue_tenant(db, entry.tenant_id, code, entry.id)
+        notify_owners(
+            db,
+            entry.tenant_id,
+            label,
+            "Consulta el estado de la solicitud.",
+            "COMMERCIAL",
+            "/app/suscripcion",
+        )
     save_audit(
         db,
         request,
@@ -462,6 +506,7 @@ def quota(db: DB, context=require_tenant("tenant.subscription.view")):
         db.get(PlanVersion, row.version_id).limits if row else {"users": None, "branches": None}
     )
     return {
+        "storage": tenant_storage(db, context.id),
         "used": used,
         "limits": limits,
         "available": {
@@ -471,6 +516,12 @@ def quota(db: DB, context=require_tenant("tenant.subscription.view")):
             for resource in used
         },
     }
+
+
+@platform.get("/tenants/{tenant_id}/storage")
+def platform_storage(tenant_id: UUID, db: DB, _account=require_platform("platform.tenants.view")):
+    business = required(db.get(Tenant, str(tenant_id)))
+    return tenant_storage(db, business.id)
 
 
 @tenant.get("/features")

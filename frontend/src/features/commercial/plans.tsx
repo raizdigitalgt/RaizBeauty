@@ -110,10 +110,19 @@ function terms(row: Data | undefined, features: Option[]): Field[] {
     },
     {
       key: "storage_mb",
-      label: "Almacenamiento en MB (vacío para ilimitado)",
+      label: "Almacenamiento (vacío para ilimitado)",
       type: "number",
       nullable: true,
       initial: limits?.storage_mb,
+    },
+    {
+      key: "storage_unit",
+      label: "Unidad de almacenamiento",
+      options: [
+        { value: "MB", label: "MB" },
+        { value: "GB", label: "GB" },
+      ],
+      initial: "MB",
     },
     {
       key: "trial_days",
@@ -163,11 +172,23 @@ function pack(values: Data) {
     featured,
     ...rest
   } = values;
-  const { MONTHLY, QUARTERLY, SEMIANNUAL, ANNUAL, ...conditions } = rest;
+  const {
+    MONTHLY,
+    QUARTERLY,
+    SEMIANNUAL,
+    ANNUAL,
+    storage_unit,
+    storage_mb,
+    ...conditions
+  } = rest;
   return {
     info: { name, code, description, color, display_order, state, featured },
     version: {
       ...conditions,
+      storage_mb:
+        typeof storage_mb === "number"
+          ? storage_mb * (storage_unit === "GB" ? 1024 : 1)
+          : null,
       prices_minor: { MONTHLY, QUARTERLY, SEMIANNUAL, ANNUAL },
     },
   };
