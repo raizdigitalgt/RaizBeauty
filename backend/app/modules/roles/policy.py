@@ -1,5 +1,6 @@
 from sqlalchemy import select
 
+from app.modules.operations.access import PERMISSIONS
 from app.modules.roles.models import (
     MembershipRole,
     Permission,
@@ -68,6 +69,7 @@ TENANT = {
     "tenant.support.reply",
     "tenant.notifications.view",
 }
+TENANT.update(PERMISSIONS)
 DASHBOARD = {"tenant.dashboard.view", "tenant.branches.view", "tenant.notifications.view"}
 TENANT_ROLES = {
     "OWNER": ("Propietario", TENANT),

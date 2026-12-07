@@ -4,6 +4,13 @@ from app.modules.commercial.models import Feature, Plan, PlanVersion
 
 # The catalog describes commercial availability independently of the router.
 IMPLEMENTED = {
+    "customers",
+    "services",
+    "specialists",
+    "public_booking",
+    "gallery",
+    "consumables",
+    "commissions",
     "dashboard",
     "multi_branch",
     "user_management",
@@ -48,9 +55,8 @@ ENTERPRISE = {
 
 
 def seed_commercial(db):
-    existing_branding = db.scalar(select(Feature).where(Feature.code == "advanced_branding"))
-    if existing_branding:
-        existing_branding.implemented = True
+    for item in db.scalars(select(Feature).where(Feature.code.in_(IMPLEMENTED))):
+        item.implemented = True
     feature_keys = set(db.scalars(select(Feature.code)))
     for category, items in (
         ("Operación", BASIC),

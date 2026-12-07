@@ -14,6 +14,7 @@ from app.modules.commercial.models import (
     SubscriptionEvent,
     SubscriptionPeriod,
 )
+from app.modules.operations.access import PERMISSIONS
 from app.modules.tenants.models import Branch, Tenant, TenantMembership
 from app.modules.users.models import User
 from app.shared.api import required
@@ -31,6 +32,7 @@ OPERATIONS = {
     "tenant.settings.view": "business_settings",
     "tenant.settings.manage": "business_settings",
 }
+OPERATIONS.update(PERMISSIONS)
 CONTROLLED = {*OPERATIONS, "tenant.branches.view", "tenant.branches.manage", "tenant.audit.view"}
 
 

@@ -9,8 +9,6 @@ import {
   CalendarDays,
   CalendarRange,
   ChartNoAxesCombined,
-  CircleDollarSign,
-  Scissors,
   Store,
   UserCheck,
   Users,
@@ -421,32 +419,6 @@ export function SalonDashboard({ me, scope }: { me: Me; scope: string }) {
         </p>
       ) : (
         <>
-          <div className="metrics-grid">
-            <Metric
-              label="Citas de hoy"
-              value="—"
-              detail="Disponible con Citas"
-              icon={<CalendarDays size={17} />}
-            />
-            <Metric
-              label="Clientes"
-              value="—"
-              detail="Disponible con Clientes"
-              icon={<Users size={17} />}
-            />
-            <Metric
-              label="Ingresos del día"
-              value="—"
-              detail="Disponible con Punto de venta"
-              icon={<CircleDollarSign size={17} />}
-            />
-            <Metric
-              label="Especialistas disponibles"
-              value="—"
-              detail="Disponible con Especialistas"
-              icon={<Scissors size={17} />}
-            />
-          </div>
           <div className="dashboard-grid">
             <section className="panel agenda-panel">
               <div className="panel-header">
@@ -483,13 +455,6 @@ export function SalonDashboard({ me, scope }: { me: Me; scope: string }) {
                   day: part("day"),
                 }}
               />
-              <section className="panel padded">
-                <h2>Próximas citas</h2>
-                <Empty
-                  title="Disponible con el módulo de Citas"
-                  icon={<CalendarDays size={19} />}
-                />
-              </section>
               <section className="panel padded">
                 <h2>Notificaciones recientes</h2>
                 {notifications.isPending ? (

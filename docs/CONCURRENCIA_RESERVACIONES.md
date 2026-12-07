@@ -1,0 +1,7 @@
+# Concurrencia de reservaciones
+
+La Fase 3.1 verifica concurrencia sobre cambios de horarios. SQLite usa WAL y las solicitudes de escritura usan `BEGIN IMMEDIATE`. La aplicación de un lote lee de nuevo los datos bajo la transacción de escritura, calcula la huella del estado comprobado y confirma una sola vez. Si otra escritura cambia el estado, el segundo intento obtiene 409. La prueba simultánea usa dos clientes y una base exclusiva.
+
+Para la Fase 4, usa el mismo límite transaccional para validar y persistir. Guarda todos los instantes en UTC y verifica colisión del especialista en cualquier sucursal. Usa comparación `inicio_a < fin_b AND inicio_b < fin_a`. Después comprueba estaciones y unidades con ocupaciones activas, bloques temporales vigentes y el estado actual. Recalcula precio, duración, asignación y plan desde la base bloqueada y persiste todas las ocupaciones del paquete juntas.
+
+Almacena claves idempotentes únicas por tenant y operación junto con huella canónica de parámetros y resultado. Una repetición idéntica devuelve el resultado original. Una clave repetida con parámetros distintos responde 409. La reserva temporal también debe guardar expiración en UTC. Toda liberación, cancelación o reprogramación debe ocurrir en la misma transacción que cambia sus ocupaciones. Los eventos externos se encolan después de persistir el cambio. Las pruebas actuales carecen de citas reales y validan exclusivamente la preparación y los horarios laborales.

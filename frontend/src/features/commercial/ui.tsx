@@ -22,6 +22,7 @@ export type Field = {
   initial?: unknown;
   multiple?: boolean;
   nullable?: boolean;
+  accept?: string;
 };
 export type Action = {
   title: string;
@@ -275,7 +276,9 @@ export function ActionDialog({
                     inputMode={field.type === "money" ? "decimal" : undefined}
                     autoComplete={field.type === "password" ? "off" : undefined}
                     accept={
-                      field.type === "file" ? ".pdf,.png,.jpg,.jpeg" : undefined
+                      field.type === "file"
+                        ? (field.accept ?? ".pdf,.png,.jpg,.jpeg")
+                        : undefined
                     }
                     defaultValue={
                       field.type === "file" || field.type === "password"

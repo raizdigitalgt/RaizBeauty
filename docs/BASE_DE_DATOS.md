@@ -62,3 +62,25 @@ Trabaja desde `backend`. Aplica `python -m alembic upgrade head` en el entorno v
 4. Ejecuta pruebas de concurrencia con el nuevo motor, incluidos bloqueos, transiciones, revocación y rotación.
 5. Haz un ensayo de restauración y compara conteos, claves e integridad antes de habilitar escrituras en el nuevo motor.
 
+## Entidades operativas
+
+```mermaid
+erDiagram
+    TENANTS ||--o{ SERVICE_CATEGORIES : organiza
+    TENANTS ||--o{ SERVICES : ofrece
+    TENANTS ||--o{ SERVICE_ADDONS : configura
+    TENANTS ||--o{ SERVICE_PACKAGES : configura
+    TENANTS ||--o{ EMPLOYEES : registra
+    TENANTS ||--o{ CUSTOMERS : atiende
+    CUSTOMERS ||--o{ CUSTOMER_ENTRIES : documenta
+    TENANT_MEMBERSHIPS |o--o| EMPLOYEES : vincula
+    BRANCHES ||--o{ RESOURCES : aloja
+    TENANTS ||--o{ OPERATIONAL_POLICIES : define
+    TENANTS ||--o{ MATERIAL_CATALOG : estima
+    TENANTS ||--o{ COMMISSION_RULES : configura
+    TENANTS ||--o{ MEDIA_FOLDERS : organiza
+    PRIVATE_FILES ||--o| MEDIA_ASSETS : contiene
+    TENANTS ||--o{ GALLERIES : publica
+```
+
+Las relaciones de raíz utilizan claves foráneas. Las variantes, componentes, turnos y asociaciones de configuración se modelan como listas JSON validadas dentro del registro principal. Antes de persistirlas, la API verifica las referencias y su pertenencia al tenant y a la sucursal.

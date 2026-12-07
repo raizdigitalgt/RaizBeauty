@@ -10,4 +10,4 @@ La pantalla **Suscripción** del salón y la pestaña **Suscripción** de la fic
 
 Al eliminar un logotipo cargado se actualiza el consumo de inmediato. El autor puede eliminar sus propios adjuntos de soporte en el panel. El personal autorizado puede retirar adjuntos de soporte y comprobantes de pagos rechazados o anulados. El registro de la operación y los comprobantes de pagos confirmados se conservan.
 
-Para ampliar el alcance a galerías y archivos de clientes, reutiliza `store_file` con una categoría y una referencia de dominio propia. Antes de usar cuotas de varios gigabytes, valida una estrategia de respaldo de bases grandes. El formato de respaldo SQLite actual limita la copia a 128 MiB.
+Los archivos de galería y expedientes reutilizan `store_file` y consumen su cuota. El respaldo ahora comprime, cifra y restaura por bloques. Se verificó una base SQLite de 143.933.440 bytes. Antes de usar cuotas de varios gigabytes, valida el tamaño representativo y el espacio de trabajo requerido. [Respaldos](RESPALDOS_RESTAURACION.md)

@@ -87,3 +87,5 @@ En desarrollo, el buzón `backend/var/mail` sigue disponible para recuperación 
 - [Planes](docs/PLANES_Y_SUSCRIPCIONES.md), [entitlements](docs/ENTITLEMENTS.md) y [cobros SaaS](docs/FACTURACION_SAAS.md)
 - [Plantillas de correo](docs/PLANTILLAS_CORREO.md), [worker](docs/TAREAS_PROGRAMADAS.md) y [soporte](docs/SOPORTE_TECNICO.md)
 
+- [Entrega de la Fase 3](docs/FASE_3_ENTREGA.md) y [guía de disponibilidad](docs/HORARIOS_DISPONIBILIDAD.md)
+- [Entrega de la Fase 3.1](docs/FASE_3_1_ENTREGA.md) y [contrato técnico de agenda](docs/CONTRATO_TECNICO_FASE_4.md)

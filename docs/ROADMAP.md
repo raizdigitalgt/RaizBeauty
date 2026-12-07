@@ -15,3 +15,5 @@ La Fase 2.1 incorpora la apariencia persistente, las cuotas de almacenamiento, l
 
 Para la Fase 3, aplica los permisos y entitlements existentes al catálogo operativo, los especialistas y los clientes. Valida la capacidad y el procedimiento de recuperación antes de incorporar datos reales.
 
+La Fase 3 conecta el catálogo, el equipo, los expedientes del cliente, los horarios y los recursos. El portal permite explorar el catálogo publicado y el motor devuelve intervalos preliminares. [Entrega de la Fase 3](FASE_3_ENTREGA.md)
+La Fase 3.1 incorpora edición de plantillas, copia transaccional de horarios, catálogos operativos y cálculo preliminar de capacidad. [Informe y contrato de agenda](FASE_3_1_ENTREGA.md)

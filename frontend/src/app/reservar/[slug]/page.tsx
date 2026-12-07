@@ -3,6 +3,7 @@ import Image from "next/image";
 import { notFound } from "next/navigation";
 import { Brand, Empty } from "@/components/common";
 import { appearanceTokens, type Appearance } from "@/lib/appearance";
+import { PublicCatalog } from "@/features/operations/public-catalog";
 
 export default async function Page({
   params,
@@ -34,7 +35,7 @@ export default async function Page({
   } = await result.json();
   return (
     <main
-      className="center-screen"
+      className="center-screen public-business-page"
       style={appearanceTokens(business.primary_color, business.secondary_color)}
     >
       <section className="panel account-link">
@@ -65,6 +66,7 @@ export default async function Page({
           icon={<CalendarDays size={20} />}
         />
       </section>
+      <PublicCatalog endpoint={endpoint} slug={slug} />
     </main>
   );
 }

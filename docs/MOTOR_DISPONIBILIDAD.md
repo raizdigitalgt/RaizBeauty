@@ -1,0 +1,7 @@
+# Motor de disponibilidad
+
+`POST /tenant/services/estimate-detail` reutiliza el cálculo base y añade desglose, advertencias, recursos y especialistas compatibles. La prioridad de cada valor es especialista, variante, sucursal y servicio. Los complementos suman importe y tiempo según cantidad. Preparación y limpieza se añaden a la duración efectiva. El precio de un paquete se toma del paquete más sus complementos y su duración operativa suma los pasos en orden.
+
+Los intervalos son semiabiertos. Un turno que termina cuando empieza el siguiente no entra en conflicto. Se intersectan apertura, horario de especialista y horarios de recursos. Se restan descansos, ausencias, cierres, mantenimiento y bloqueos. Horas locales inexistentes o ambiguas se rechazan. La disponibilidad de más de un recurso requiere capacidad simultánea. Los requisitos específicos consumen primero unidades de su estación. Los requisitos por tipo pueden utilizar unidades de estaciones compatibles. Los requisitos opcionales se informan sin excluir un resultado.
+
+`POST /tenant/availability/candidates` ordena por primera hora compatible y considera la duración propia de cada especialista. Los pasos de paquete se consultan con `POST /tenant/service-packages/{id}/availability` y se encadenan por fin más temprano. Los resultados son preliminares. Un recurso requerido debe cubrir todo el intervalo. Cuando una búsqueda cruza medianoche, el motor conserva ventanas separadas para servicios que requieren recursos.

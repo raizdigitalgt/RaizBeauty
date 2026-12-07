@@ -2,6 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
 from sqlalchemy import select
 
 from app.core.security import check_password
@@ -14,14 +15,13 @@ from app.modules.auth.service import throttle, verify_factor
 from app.modules.backups.models import BackupRecord, BackupVerification
 from app.modules.backups.service import (
     delete_expired,
-    encrypted_payload,
+    encrypted_path,
     make_backup,
     restore_isolated,
     retention_boundary,
 )
 from app.modules.commercial.service import model_view
 from app.shared.api import Input, Page, required
-from app.shared.documents import attachment
 
 router = APIRouter(prefix="/platform/backups", tags=["Respaldos"])
 Pagination = Annotated[Page, Depends()]
@@ -106,12 +106,14 @@ def download(
         raise HTTPException(403, "No se pudo confirmar tu identidad.")
     row = required(db.get(BackupRecord, str(identifier)))
     try:
-        payload = encrypted_payload(row)
+        payload = encrypted_path(row)
     except (OSError, ValueError):
         raise HTTPException(409, "El respaldo no está disponible o su integridad cambió.") from None
     audit(db, request, "platform.backup_downloaded", "backup", actor=account.user.id, record=row.id)
     db.commit()
-    return attachment(payload, "application/octet-stream", "raiz-" + row.id + ".rbk")
+    return FileResponse(
+        payload, media_type="application/octet-stream", filename="raiz-" + row.id + ".rbk"
+    )
 
 
 @router.delete("/{identifier}")

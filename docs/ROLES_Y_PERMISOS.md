@@ -14,3 +14,6 @@ Los roles incorporados son de solo lectura desde los paneles. Los roles personal
 
 La interfaz usa el inventario de permisos del servidor para decidir qué acciones mostrar. Cada ejecución en la API comprueba el permiso de nuevo.
 
+## Permisos operativos
+
+`app/modules/operations/access.py` define permisos y claves de entitlement. Propietarios y administradores reciben los permisos nuevos al ejecutar el seed. Los roles restringidos requieren una asignación explícita. Exportación, fusión, observaciones sensibles, consentimientos y publicación tienen permisos independientes. Las operaciones globales de configuración se reservan a membresías con alcance completo del salón.

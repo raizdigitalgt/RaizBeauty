@@ -210,10 +210,78 @@ export const tenantNav: Group[] = [
     items: [
       { id: "agenda", label: "Agenda", icon: CalendarDays },
       { id: "citas", label: "Citas", icon: CalendarRange },
-      { id: "clientes", label: "Clientes", icon: Users },
-      { id: "servicios", label: "Servicios", icon: Flower2 },
-      { id: "especialistas", label: "Especialistas", icon: Scissors },
+      {
+        id: "clientes",
+        label: "Clientes",
+        icon: Users,
+        permission: "tenant.customers.view",
+      },
+      {
+        id: "servicios",
+        label: "Servicios",
+        icon: Flower2,
+        permission: "tenant.services.view",
+      },
+      {
+        id: "categorias",
+        label: "Categorías",
+        icon: Tags,
+        permission: "tenant.services.view",
+      },
+      {
+        id: "complementos",
+        label: "Complementos",
+        icon: Tags,
+        permission: "tenant.services.view",
+      },
+      {
+        id: "paquetes",
+        label: "Paquetes",
+        icon: PackageOpen,
+        permission: "tenant.services.view",
+      },
       { id: "pos", label: "Punto de venta", icon: ShoppingBag },
+    ],
+  },
+  {
+    title: "Equipo",
+    items: [
+      {
+        id: "empleados",
+        label: "Empleados",
+        icon: Users,
+        permission: "tenant.employees.view",
+      },
+      {
+        id: "especialistas",
+        label: "Especialistas",
+        icon: Scissors,
+        permission: "tenant.specialists.view",
+      },
+      {
+        id: "horarios",
+        label: "Horarios laborales",
+        icon: CalendarRange,
+        permission: "tenant.schedules.view",
+      },
+      {
+        id: "plantillas-horarios",
+        label: "Plantillas laborales",
+        icon: CalendarRange,
+        permission: "tenant.schedules.view",
+      },
+      {
+        id: "ausencias",
+        label: "Ausencias",
+        icon: CalendarDays,
+        permission: "tenant.absences.manage",
+      },
+      {
+        id: "comisiones",
+        label: "Reglas de comisión",
+        icon: Receipt,
+        permission: "tenant.commissions.rules.manage",
+      },
     ],
   },
   {
@@ -224,7 +292,12 @@ export const tenantNav: Group[] = [
       { id: "proveedores", label: "Proveedores", icon: Store },
       { id: "caja", label: "Caja", icon: Wallet },
       { id: "finanzas", label: "Finanzas", icon: HandCoins },
-      { id: "comisiones", label: "Comisiones", icon: Receipt },
+      {
+        id: "materiales",
+        label: "Materiales de servicio",
+        icon: Boxes,
+        permission: "tenant.services.materials.manage",
+      },
       { id: "facturacion", label: "Facturación", icon: FileText },
     ],
   },
@@ -234,7 +307,24 @@ export const tenantNav: Group[] = [
       { id: "promociones", label: "Promociones", icon: Tags },
       { id: "fidelizacion", label: "Fidelización", icon: HeartHandshake },
       { id: "marketing", label: "Marketing", icon: Megaphone },
-      { id: "galeria", label: "Galería", icon: GalleryHorizontal },
+      {
+        id: "galeria",
+        label: "Galería",
+        icon: GalleryHorizontal,
+        permission: "tenant.gallery.manage",
+      },
+      {
+        id: "multimedia",
+        label: "Multimedia",
+        icon: GalleryHorizontal,
+        permission: "tenant.media.view",
+      },
+      {
+        id: "carpetas",
+        label: "Carpetas",
+        icon: Boxes,
+        permission: "tenant.media.view",
+      },
     ],
   },
   {
@@ -260,6 +350,12 @@ export const tenantNav: Group[] = [
       },
       { id: "reportes", label: "Reportes", icon: BarChart3 },
       {
+        id: "recursos",
+        label: "Recursos y estaciones",
+        icon: Boxes,
+        permission: "tenant.resources.view",
+      },
+      {
         id: "auditoria",
         label: "Auditoría",
         icon: ClipboardList,
@@ -275,6 +371,18 @@ export const tenantNav: Group[] = [
         label: "Perfil del negocio",
         icon: Building2,
         permission: "tenant.settings.view",
+      },
+      {
+        id: "operativa",
+        label: "Configuración operativa",
+        icon: ClipboardList,
+        permission: "tenant.booking_settings.manage",
+      },
+      {
+        id: "catalogos-operativos",
+        label: "Catálogos operativos",
+        icon: Tags,
+        permission: "tenant.operational_catalogs.view",
       },
       {
         id: "personalizacion",

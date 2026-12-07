@@ -4,7 +4,9 @@ Define `BACKUP_DIR` fuera del repositorio y fuera de directorios publicados. Res
 
 El servicio crea una copia consistente mediante la API de respaldo de SQLite. La base incorpora comprobantes y adjuntos privados. Los logotipos referenciados por URL conservan su referencia. El archivo cifrado incluye manifiesto, revisión Alembic, tamaño y SHA-256. La verificación valida el cifrado, el manifiesto y `integrity_check` y `foreign_key_check` de SQLite. Un respaldo global contiene varios tenants.
 
-Conserva la versión de la aplicación y la clave `SECRET_KEY` en el gestor de secretos de la organización, separados del archivo. Una revisión diferente requiere recuperar esa versión del código antes de verificar y aplicar una migración posterior en una base aislada.
+Conserva la versión de la aplicación y la clave `SECRET_KEY` en el gestor de secretos de la organización, separados del archivo. La verificación admite revisiones conocidas y la restauración conserva su revisión. Aplica las migraciones a la copia aislada antes de usarla con una versión más reciente.
+
+El formato `raiz-sqlite-v2` utiliza cifrado autenticado AES-256-GCM mediante `cryptography`, un nonce aleatorio y autenticación completa antes de extraer el ZIP. Procesa la compresión, el SHA-256 y el cifrado en disco por bloques. `BACKUP_LIMIT_MIB` fija el máximo de la base sin comprimir, con 1024 MiB como valor predeterminado. Se exige espacio libre para la copia, el ZIP y el cifrado. Se conserva compatibilidad de lectura con el respaldo original Fernet de hasta 128 MiB. La prueba principal restauró más de 137 MiB de SQLite. Los tamaños mayores requieren validación propia.
 
 ## Ensayo con CLI
 

@@ -1400,3 +1400,42 @@ input[aria-invalid="true"] {
   width: 100%;
   accent-color: var(--primary);
 }
+.operation-week {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.75rem;
+}
+.operation-week article {
+  border: 1px solid var(--border);
+  padding: 0.75rem;
+  border-radius: 0.6rem;
+}
+.operation-week small {
+  display: block;
+  color: var(--muted);
+}
+.operation-media-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.operation-media-cell img {
+  object-fit: cover;
+  border-radius: 0.35rem;
+}
+.public-business-page {
+  align-content: start;
+  gap: 1.5rem;
+}
+.public-operation {
+  width: min(100%, 64rem);
+  display: grid;
+  gap: 1.5rem;
+}
+.public-operation-image {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 8 / 5;
+  object-fit: cover;
+  border-radius: 0.5rem;
+}

@@ -16,6 +16,7 @@ from app.modules.audit.service import audit
 from app.modules.commercial.catalog import seed_commercial
 from app.modules.commercial.demo import seed_demo_commercial
 from app.modules.communications.service import seed_templates
+from app.modules.operations.demo import seed_demo_operations
 from app.modules.roles.models import MembershipRole, PlatformUserRole, Role
 from app.modules.roles.policy import seed_catalog
 from app.modules.settings.models import PlatformSettings
@@ -226,6 +227,7 @@ def main():
         if args.command == "demo":
             demo(db, password)
             seed_demo_commercial(db)
+            seed_demo_operations(db)
             accounts = demo_accounts(db)
         if args.command == "create-superadmin":
             create_superadmin(db, email, username, name, password)

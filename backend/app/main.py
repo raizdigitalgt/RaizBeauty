@@ -22,6 +22,13 @@ from app.modules.billing import router as billing
 from app.modules.commercial import router as commercial
 from app.modules.communications import router as communications
 from app.modules.notifications import router as notifications
+from app.modules.operations import appointments_prep as operation_prep  # noqa: F401
+from app.modules.operations import customers as operation_customers  # noqa: F401
+from app.modules.operations import media as operation_media  # noqa: F401
+from app.modules.operations import public as operation_public
+from app.modules.operations import references as operation_references  # noqa: F401
+from app.modules.operations import scheduling as operation_scheduling  # noqa: F401
+from app.modules.operations.router import router as operations
 from app.modules.reports import router as reports
 from app.modules.roles import router as roles
 from app.modules.settings import router as platform_settings
@@ -154,6 +161,8 @@ def create_app():
         reports.router,
         platform_settings.router,
         platform_settings.public,
+        operations,
+        operation_public.public,
     ):
         application.include_router(router, prefix="/api/v1")
     return application

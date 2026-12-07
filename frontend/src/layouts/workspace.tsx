@@ -42,6 +42,11 @@ import {
 import { CommercialOverview } from "@/features/commercial/reports";
 import { message, workspaceApi, type Me } from "@/lib/api";
 import { platformNav, tenantNav } from "./navigation";
+import {
+  OperationsModule,
+  operationalRoutes,
+} from "@/features/operations/module";
+import { OperationalDashboard } from "@/features/operations/dashboard";
 
 type Area = "platform" | "tenant";
 const bases = { platform: "/superadmin", tenant: "/app" };
@@ -374,7 +379,10 @@ function Shell({ me, area }: { me: Me; area: Area }) {
                 )}
               </>
             ) : (
-              <SalonDashboard key={scope} me={me} scope={scope} />
+              <>
+                <SalonDashboard key={scope} me={me} scope={scope} />
+                <OperationalDashboard scope={scope} me={me} />
+              </>
             )
           ) : businessId ? (
             <BusinessDetails
@@ -389,6 +397,14 @@ function Shell({ me, area }: { me: Me; area: Area }) {
                   ? "Invitaciones"
                   : "Información general"
               }
+            />
+          ) : area === "tenant" && operationalRoutes.has(route) ? (
+            <OperationsModule
+              key={scope + route}
+              route={route}
+              scope={scope}
+              me={me}
+              title={current.label}
             />
           ) : (area === "platform" ? managedPlatform : managedTenant).has(
               route,

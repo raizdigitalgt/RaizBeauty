@@ -1,4 +1,3 @@
-import hashlib
 import json
 import sqlite3
 from base64 import urlsafe_b64encode
@@ -6,6 +5,7 @@ from contextlib import closing
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
+from shutil import copyfileobj
 from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
@@ -20,10 +20,16 @@ from app.core.config import ROOT, settings
 from app.core.security import key
 from app.database.base import utcnow
 from app.modules.backups.models import BackupRecord
+from app.modules.backups.streaming import BLOCK, MAGIC, digest_path, ensure_space, open_sealed, seal
 from app.modules.settings.models import PlatformSettings
 
-MAX_SIZE = 128 * 1024 * 1024
-FORMAT = "raiz-sqlite-v1"
+LEGACY_SIZE = 128 * BLOCK
+LEGACY_FORMAT = "raiz-sqlite-v1"
+FORMAT = "raiz-sqlite-v2"
+
+
+def limit():
+    return settings().backup_limit_mib * BLOCK
 
 
 def root():
@@ -35,14 +41,6 @@ def root():
 
 def path_for(identifier):
     return root() / (str(UUID(identifier)) + ".rbk")
-
-
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def cipher():
-    return Fernet(urlsafe_b64encode(key("backup-v1")))
 
 
 def sqlite_source():
@@ -65,57 +63,72 @@ def inspect_database(path):
 
 
 def make_backup(db, actor=None):
+    identifier = str(uuid4())
+    target = root()
     try:
-        target = root()
         target.mkdir(mode=0o700, parents=True, exist_ok=True)
         with TemporaryDirectory(dir=target) as temp:
-            snapshot = Path(temp) / "snapshot.sqlite3"
-            with (
-                closing(sqlite3.connect(sqlite_source().as_uri() + "?mode=ro", uri=True)) as source,
-                closing(sqlite3.connect(snapshot)) as copy,
-            ):
-                source.backup(copy)
-            if snapshot.stat().st_size > MAX_SIZE:
-                raise HTTPException(409, "El respaldo supera el tamaño máximo configurado.")
-            data = snapshot.read_bytes()
+            scratch = Path(temp)
+            snapshot = scratch / "snapshot.sqlite3"
+            with closing(
+                sqlite3.connect(sqlite_source().as_uri() + "?mode=ro", uri=True)
+            ) as source:
+                expected = (
+                    source.execute("PRAGMA page_count").fetchone()[0]
+                    * source.execute("PRAGMA page_size").fetchone()[0]
+                )
+                if expected > limit():
+                    raise ValueError("La base supera el límite")
+                ensure_space(target, 3 * expected)
+                with closing(sqlite3.connect(snapshot)) as copy:
+                    source.backup(copy, pages=256)
+            size = snapshot.stat().st_size
+            if size > limit():
+                raise ValueError("La base supera el límite")
+            ensure_space(target, 2 * size)
             revision = inspect_database(snapshot)
             manifest = {
                 "format": FORMAT,
                 "application": "Raíz Beauty",
                 "revision": revision,
                 "created_at": utcnow().isoformat(),
-                "bytes": len(data),
-                "sha256": sha(data),
+                "bytes": size,
+                "sha256": digest_path(snapshot),
             }
-            archive = BytesIO()
-            with ZipFile(archive, "w", ZIP_DEFLATED) as z:
-                z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
-                z.writestr("database.sqlite3", data)
-            payload = cipher().encrypt(archive.getvalue())
-            identifier = str(uuid4())
-            staged = Path(temp) / "sealed.rbk"
-            staged.write_bytes(payload)
-            staged.replace(path_for(identifier))
+            archive = scratch / "snapshot.zip"
+            with ZipFile(archive, "w", ZIP_DEFLATED, allowZip64=True) as package:
+                package.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
+                package.write(snapshot, "database.sqlite3")
+            staged = scratch / "sealed.rbk"
+            seal(archive, staged)
+            final = path_for(identifier)
+            staged.replace(final)
+            row = BackupRecord(
+                id=identifier,
+                actor_id=actor,
+                size=final.stat().st_size,
+                sha256=digest_path(final),
+                revision=revision,
+            )
     except (OSError, sqlite3.Error, ValueError):
-        raise HTTPException(503, "No se pudo crear un respaldo consistente.") from None
-    row = BackupRecord(
-        id=identifier, actor_id=actor, size=len(payload), sha256=sha(payload), revision=revision
-    )
+        path_for(identifier).unlink(missing_ok=True)
+        raise HTTPException(
+            503, "No se pudo crear el respaldo. Revisa el tamaño y el espacio disponible."
+        ) from None
     db.add(row)
     db.flush()
     return row
 
 
-def encrypted_payload(row):
+def encrypted_path(row):
     if row.deleted_at is not None:
         raise ValueError("Respaldo vencido")
     path = path_for(row.id)
-    if path.is_symlink() or path.stat().st_size != row.size or row.size > 2 * MAX_SIZE:
+    if path.is_symlink() or path.stat().st_size != row.size or row.size > 2 * limit():
         raise ValueError("Tamaño inválido")
-    payload = path.read_bytes()
-    if sha(payload) != row.sha256:
+    if digest_path(path) != row.sha256:
         raise ValueError("Hash inválido")
-    return payload
+    return path
 
 
 def retention_boundary(db, now):
@@ -133,39 +146,63 @@ def delete_expired(db, row, now):
     row.deleted_at = now
 
 
+def read_archive(source, scratch):
+    with source.open("rb") as stream:
+        version = stream.read(len(MAGIC))
+    if version == MAGIC:
+        archive = scratch / "opened.zip"
+        ensure_space(scratch, source.stat().st_size)
+        open_sealed(source, archive)
+        return archive, FORMAT, limit()
+    if source.stat().st_size > 2 * LEGACY_SIZE:
+        raise ValueError("Formato anterior demasiado grande")
+    return (
+        BytesIO(Fernet(urlsafe_b64encode(key("backup-v1"))).decrypt(source.read_bytes())),
+        LEGACY_FORMAT,
+        LEGACY_SIZE,
+    )
+
+
 def restore_isolated(row, output=None):
     if output is not None:
         output = Path(output)
         if output.exists() or output.is_symlink():
             raise HTTPException(409, "Usa una carpeta nueva para la restauración aislada.")
     try:
-        with ZipFile(BytesIO(cipher().decrypt(encrypted_payload(row)))) as z:
-            if sorted(z.namelist()) != ["database.sqlite3", "manifest.json"]:
-                raise ValueError("Archivos inválidos")
-            if (
-                z.getinfo("database.sqlite3").file_size > MAX_SIZE
-                or z.getinfo("manifest.json").file_size > 4096
-            ):
-                raise ValueError("Tamaño inválido")
-            manifest = json.loads(z.read("manifest.json"))
-            data = z.read("database.sqlite3")
-        current = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini"))).get_current_head()
-        if (manifest["format"], manifest["bytes"], manifest["sha256"], manifest["revision"]) != (
-            FORMAT,
-            len(data),
-            sha(data),
-            row.revision,
-        ) or row.revision != current:
-            raise ValueError("Manifiesto incompatible")
         with TemporaryDirectory(dir=root()) as tmp:
-            snapshot = Path(tmp) / "inspection.sqlite3"
-            snapshot.write_bytes(data)
-            if inspect_database(snapshot) != row.revision:
-                raise ValueError("Migración incompatible")
-        if output is not None:
-            output.mkdir(mode=0o700)
-            with (output / "restored.sqlite3").open("xb") as stream:
-                stream.write(data)
+            scratch = Path(tmp)
+            archive, version, bound = read_archive(encrypted_path(row), scratch)
+            snapshot = scratch / "inspection.sqlite3"
+            with ZipFile(archive) as package:
+                if sorted(package.namelist()) != ["database.sqlite3", "manifest.json"]:
+                    raise ValueError("Archivos inválidos")
+                size = package.getinfo("database.sqlite3").file_size
+                if size > bound or package.getinfo("manifest.json").file_size > 4096:
+                    raise ValueError("Tamaño inválido")
+                ensure_space(scratch, size)
+                manifest = json.loads(package.read("manifest.json"))
+                with package.open("database.sqlite3") as source, snapshot.open("xb") as destination:
+                    copyfileobj(source, destination, BLOCK)
+            history = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini")))
+            known = {revision.revision for revision in history.walk_revisions()}
+            if (
+                (manifest["format"], manifest["bytes"], manifest["sha256"], manifest["revision"])
+                != (version, size, digest_path(snapshot), row.revision)
+                or row.revision not in known
+                or inspect_database(snapshot) != row.revision
+            ):
+                raise ValueError("Manifiesto incompatible")
+            if output is not None:
+                ensure_space(output.parent, size)
+                output.mkdir(mode=0o700)
+                restored = output / "restored.sqlite3"
+                try:
+                    with snapshot.open("rb") as source, restored.open("xb") as destination:
+                        copyfileobj(source, destination, BLOCK)
+                except OSError:
+                    restored.unlink(missing_ok=True)
+                    output.rmdir()
+                    raise
         return manifest
     except (BadZipFile, InvalidToken, OSError, ValueError, KeyError, TypeError, sqlite3.Error):
         raise HTTPException(

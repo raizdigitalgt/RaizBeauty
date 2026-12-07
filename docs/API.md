@@ -61,3 +61,22 @@ El esquema OpenAPI lista mecanismos de consulta y mutación, sus parámetros y c
 
 Las respuestas de la API incluyen `X-Request-ID` para diagnóstico. Las rutas públicas devuelven únicamente la información destinada al acceso público.
 
+## Operación del salón
+
+| Módulo | Rutas raíz bajo `/api/v1` |
+| --- | --- |
+| Catálogo | `/tenant/service-categories`, `/tenant/services`, `/tenant/service-addons`, `/tenant/service-packages` |
+| Estimación | `POST /tenant/services/estimate`, `GET /tenant/services/{id}/material-estimate`, `POST /tenant/commission-rules/preview` |
+| Personal | `/tenant/employees`, `/tenant/specialists`, `/tenant/schedule-templates`, `/tenant/employees/{id}/schedules`, `/tenant/employees/{id}/absences` |
+| Disponibilidad | `/tenant/availability/specialists`, `POST /tenant/availability/preview` |
+| Expedientes | `/tenant/customers`, `/tenant/customers/{id}/notes`, `/tenant/customers/{id}/consents`, `/tenant/customers/merge`, `/tenant/customers/export` |
+| Recursos y políticas | `/tenant/resources`, `/tenant/resources/{id}/blocks`, `/tenant/booking-settings`, `/tenant/branches/{id}/business-hours` |
+| Archivos | `/tenant/media`, `/tenant/media/folders`, `/tenant/media/upload`, `/tenant/galleries` |
+| Portal | `/public/businesses/{slug}/services`, `/specialists`, `/branches`, `/gallery`, `/media/{id}` bajo el mismo negocio |
+
+OpenAPI enumera cada verbo y esquema. Las estimaciones y los horarios se prepararon para ser reutilizados por la agenda futura.
+## Cierre operativo de la Fase 3.1
+
+Los cambios de horario se preparan con `POST /tenant/schedule-changes/preview` y se confirman con `POST /tenant/schedule-changes/apply`. El segundo endpoint recibe el mismo cuerpo y la huella devuelta en la vista previa. Los catálogos usan `/tenant/operational-catalogs/{tipo}` y el selector de clientes usa `/tenant/customers/options`.
+
+Para preparar una cita, el estimador detallado usa `POST /tenant/services/estimate-detail`. La consulta por intervalo usa `POST /tenant/availability/candidates` y los paquetes usan `/tenant/service-packages/{id}/estimate` y `/tenant/service-packages/{id}/availability`. [Motor de disponibilidad](MOTOR_DISPONIBILIDAD.md)
