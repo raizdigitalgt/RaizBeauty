@@ -19,12 +19,16 @@ type PublicOption = Option & { branches: string[] };
 export type PublicOptions = {
   branches: BranchChoice[];
   services: PublicOption[];
+  packages: (PublicOption & {
+    steps: { service_id: string; variant_codes: string[] }[];
+  })[];
   specialists: PublicOption[];
   currency: string;
   rules: {
     choose_specialist: boolean;
     automatic_specialist: boolean;
     multiple_services: boolean;
+    public_parallel: boolean;
     require_email: boolean;
     cancellation: string;
     rescheduling: string;
@@ -49,6 +53,7 @@ const emptyLine = () => ({
   service: "",
   specialist: "",
   variant: "",
+  offset: "",
   addons: {} as Record<string, number>,
 });
 const sessionToken = () =>
@@ -68,6 +73,9 @@ export function PublicBooking({
   const zone = branch?.timezone ?? "America/Guatemala";
   const [day, setDay] = useState(() => dateKey(zone));
   const [lines, setLines] = useState(() => [emptyLine()]);
+  const [packageId, setPackage] = useState("");
+  const packages = options.packages ?? [];
+  const selectedPackage = packages.find((item) => item.id === packageId);
   const [slots, setSlots] = useState<Slot[]>();
   const [hold, setHold] = useState<Hold>();
   const [remaining, setRemaining] = useState(0);
@@ -84,10 +92,12 @@ export function PublicBooking({
   const endpoint = "/public/businesses/" + encodeURIComponent(slug);
   const selection = {
     branch_id: branchId,
+    package_id: packageId || undefined,
     services: lines.map((line) => ({
       service_id: line.service,
       specialist_id: line.specialist || null,
       variant_code: line.variant || null,
+      offset_minutes: line.offset === "" ? undefined : Number(line.offset),
       addons: Object.entries(line.addons)
         .filter(([, quantity]) => quantity > 0)
         .map(([id, quantity]) => ({ id, quantity })),
@@ -254,6 +264,7 @@ export function PublicBooking({
                 value={branchId}
                 onChange={(event) => {
                   setBranch(event.target.value);
+                  setPackage("");
                   setLines([emptyLine()]);
                   setSlots(undefined);
                 }}
@@ -265,10 +276,48 @@ export function PublicBooking({
                 ))}
               </select>
             </label>
-            {lines.map((line) => {
+            {packages.some((item) => item.branches.includes(branchId)) && (
+              <label>
+                Paquete
+                <select
+                  value={packageId}
+                  onChange={(event) => {
+                    const choice = packages.find(
+                      (item) => item.id === event.target.value,
+                    );
+                    setPackage(event.target.value);
+                    setSlots(undefined);
+                    setLines(
+                      choice
+                        ? choice.steps.map((item) => ({
+                            ...emptyLine(),
+                            service: item.service_id,
+                            variant:
+                              item.variant_codes.length === 1
+                                ? item.variant_codes[0]
+                                : "",
+                          }))
+                        : [emptyLine()],
+                    );
+                  }}
+                >
+                  <option value="">Servicios individuales</option>
+                  {packages
+                    .filter((item) => item.branches.includes(branchId))
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+            {lines.map((line, index) => {
               const service = options.services.find(
                 (item) => item.id === line.service,
               );
+              const allowedVariants =
+                selectedPackage?.steps[index]?.variant_codes ?? [];
               return (
                 <fieldset key={line.key} className="booking-form-grid">
                   <legend>Servicio</legend>
@@ -276,6 +325,7 @@ export function PublicBooking({
                     Servicio
                     <select
                       aria-label="Servicio"
+                      disabled={!!selectedPackage}
                       required
                       value={line.service}
                       onChange={(event) =>
@@ -300,17 +350,24 @@ export function PublicBooking({
                     <label>
                       Variante
                       <select
+                        required={allowedVariants.length > 0}
                         value={line.variant}
                         onChange={(event) =>
                           updateLine(line.key, { variant: event.target.value })
                         }
                       >
                         <option value="">Sin variante</option>
-                        {service.variants.map((item) => (
-                          <option key={item.code} value={item.code}>
-                            {item.name}
-                          </option>
-                        ))}
+                        {service.variants
+                          .filter(
+                            (item) =>
+                              !allowedVariants.length ||
+                              allowedVariants.includes(item.code),
+                          )
+                          .map((item) => (
+                            <option key={item.code} value={item.code}>
+                              {item.name}
+                            </option>
+                          ))}
                       </select>
                     </label>
                   )}
@@ -360,7 +417,24 @@ export function PublicBooking({
                       </select>
                     </label>
                   )}
-                  {lines.length > 1 && (
+                  {options.rules.public_parallel &&
+                    !selectedPackage &&
+                    index > 0 && (
+                      <label>
+                        Inicio relativo en minutos
+                        <input
+                          type="number"
+                          min={0}
+                          max={720}
+                          value={line.offset}
+                          placeholder="Después del servicio anterior"
+                          onChange={(event) =>
+                            updateLine(line.key, { offset: event.target.value })
+                          }
+                        />
+                      </label>
+                    )}
+                  {lines.length > 1 && !selectedPackage && (
                     <button
                       type="button"
                       onClick={() => {
@@ -374,17 +448,19 @@ export function PublicBooking({
                 </fieldset>
               );
             })}
-            {options.rules.multiple_services && lines.length < 12 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setLines([...lines, emptyLine()]);
-                  setSlots(undefined);
-                }}
-              >
-                Agregar servicio
-              </button>
-            )}
+            {options.rules.multiple_services &&
+              !selectedPackage &&
+              lines.length < 12 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLines([...lines, emptyLine()]);
+                    setSlots(undefined);
+                  }}
+                >
+                  Agregar servicio
+                </button>
+              )}
             <label>
               Fecha
               <input

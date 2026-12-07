@@ -203,6 +203,7 @@ def preview_change(body: ScheduleChange, db: DB, ctx=authorize("schedules.manage
 @router.post("/schedule-changes/apply")
 def apply_change(body: ScheduleApply, db: DB, request: Request, ctx=authorize("schedules.manage")):
     from app.modules.appointments.guards import ensure_calendar_compatible
+    from app.modules.appointments.realtime import signal
 
     rows, conflicts, fingerprint = schedule_plan(db, ctx, body)
     if conflicts or body.confirmation != fingerprint:
@@ -220,5 +221,6 @@ def apply_change(body: ScheduleApply, db: DB, request: Request, ctx=authorize("s
             record=employee.id,
             **ctx.audit_kwargs(),
         )
+    signal(db, ctx.id, str(body.branch_id), "availability.changed")
     db.commit()
     return {"changed": len(rows)}

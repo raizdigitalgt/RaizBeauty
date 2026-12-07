@@ -1,5 +1,7 @@
 # Roles y permisos
 
+Los reportes multisucursal exigen `tenant.appointment_reports.consolidated` y el entitlement `consolidated_reports`. El historial y el reenvío de comunicaciones tienen permisos independientes. El socket distingue agenda general y propia y vuelve a comprobar la sesión en cada ciclo.
+
 Los permisos `tenant.calendar.*`, `tenant.appointments.*` y `tenant.waitlist.*` se vinculan al entitlement `appointments`. Los administradores y propietarios mantienen sus permisos de gestión. Recepción y gerencia de sucursal reciben permisos de operación dentro de sus sucursales, con revisión de anticipos reservada a roles autorizados. Especialistas consultan sus citas y actualizan sus pasos cuando su perfil laboral está vinculado a la membresía.
 
 | Ámbito | Rol | Permisos de la Fase 1 |

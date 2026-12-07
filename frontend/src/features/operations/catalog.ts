@@ -188,6 +188,7 @@ export const modules: Record<string, Definition> = {
       price,
       duration,
       pick("service_ids", "Servicios incluidos", "services", true, true),
+      checkbox("public", "Publicar en el portal"),
       pick("branches", "Sucursales", "branches", false, true),
       pick("image_id", "Imagen", "media"),
       state,

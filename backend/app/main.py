@@ -15,8 +15,10 @@ from app.core.config import ROOT, settings
 from app.core.observability import APP_VERSION, operation_log
 from app.database import models  # noqa: F401
 from app.dependencies.access import DB
+from app.modules.appointments import consolidated as booking_consolidated  # noqa: F401
 from app.modules.appointments import extended as booking_extended  # noqa: F401
 from app.modules.appointments import public as booking_public
+from app.modules.appointments import realtime as agenda_realtime
 from app.modules.appointments import router as appointments
 from app.modules.auth import account
 from app.modules.auth import router as auth
@@ -32,6 +34,9 @@ from app.modules.operations import public as operation_public
 from app.modules.operations import references as operation_references  # noqa: F401
 from app.modules.operations import scheduling as operation_scheduling  # noqa: F401
 from app.modules.operations.router import router as operations
+from app.modules.pos import cash as pos_cash  # noqa: F401
+from app.modules.pos import finance as pos_finance  # noqa: F401
+from app.modules.pos import router as pos
 from app.modules.reports import router as reports
 from app.modules.roles import router as roles
 from app.modules.settings import router as platform_settings
@@ -175,6 +180,8 @@ def create_app():
         operation_public.public,
         appointments.router,
         booking_public.router,
+        agenda_realtime.router,
+        pos.router,
     ):
         application.include_router(router, prefix="/api/v1")
     return application

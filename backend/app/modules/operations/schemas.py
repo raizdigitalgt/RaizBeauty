@@ -98,6 +98,7 @@ class PackageService(Input):
 
 
 class PackageInput(Item):
+    public: bool = False
     description: Text = ""
     price_minor: Money = 0
     duration: Minutes = 30
@@ -239,7 +240,17 @@ class Merge(Input):
     destination_id: UUID
 
 
+class ParallelServices(Input):
+    branch_id: UUID
+    service_ids: list[UUID] = Field(min_length=2, max_length=2)
+
+
 class Booking(Input):
+    parallel_services: list[ParallelServices] = Field(default_factory=list, max_length=100)
+    public_parallel: bool = False
+    recurrence_limit: int = Field(default=52, ge=2, le=52)
+    arrival_instructions: Text = ""
+    appointment_templates: dict[str, tuple[str, str]] = Field(default_factory=dict, max_length=20)
     specialist_strategy: Literal["FIRST", "LOWEST_LOAD", "PRIORITY"] = "FIRST"
     reminder_minutes: list[int] = Field(default_factory=lambda: [1440, 120], max_length=5)
     hold_minutes: int = Field(default=5, ge=1, le=15)

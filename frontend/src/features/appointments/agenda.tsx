@@ -6,6 +6,8 @@ import { useSearchParams } from "next/navigation";
 import { CalendarDays, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog } from "@/components/ui/dialog";
+import { useAgendaLive } from "./live";
+import { SeriesManagement } from "./operations";
 import { encodedFile } from "@/features/commercial/ui";
 import { message, workspaceApi, type Me } from "@/lib/api";
 import {
@@ -25,6 +27,7 @@ type Step = Slot["steps"][number] & {
   id: string;
   status: string;
   specialist_id: string;
+  duration: number;
 };
 type Appointment = {
   id: string;
@@ -42,6 +45,7 @@ type Appointment = {
   deposit_received?: number;
   currency: string;
   services: Step[];
+  series_key?: string;
 };
 const statuses: Record<string, [string, string][]> = {
   PENDING_CONFIRMATION: [
@@ -78,6 +82,7 @@ const newLine = () => ({
   service: null as Option | null,
   specialist: null as Option | null,
   variant: "",
+  offset: "",
   addons: {} as Record<string, number>,
 });
 
@@ -112,6 +117,13 @@ function BookingForm({
   const [busy, setBusy] = useState(false);
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [error, setError] = useState("");
+  const [frequency, setFrequency] = useState("");
+  const [count, setCount] = useState(4);
+  const [until, setUntil] = useState("");
+  const [weekdays, setWeekdays] = useState<number[]>([]);
+  const [omit, setOmit] = useState<number[]>([]);
+  const [preview, setPreview] =
+    useState<{ index: number; start: string; available: boolean }[]>();
   const selection = {
     branch_id: branch,
     package_id: group?.id,
@@ -121,6 +133,8 @@ function BookingForm({
         service_id: line.service?.id,
         specialist_id: line.specialist?.id,
         variant_code: line.variant || null,
+        offset_minutes:
+          !group && line.offset !== "" ? Number(line.offset) : undefined,
         addons: Object.entries(line.addons)
           .filter(([, quantity]) => quantity > 0)
           .map(([id, quantity]) => ({ id, quantity })),
@@ -130,6 +144,43 @@ function BookingForm({
     setSlots(undefined);
     setSlot(undefined);
     setKey(crypto.randomUUID());
+    setPreview(undefined);
+    setOmit([]);
+  }
+  function seriesBody() {
+    return {
+      ...selection,
+      start: zoned(day, time, zone),
+      customer_id: isNew ? null : person?.id,
+      customer: isNew ? { name, phone } : null,
+      notes,
+      pending,
+      frequency,
+      count,
+      until: until || null,
+      weekdays,
+      exclude: omit,
+    };
+  }
+  async function previewSeries() {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await workspaceApi<{
+        occurrences: NonNullable<typeof preview>;
+      }>(
+        scope,
+        "/tenant/appointment-series/preview",
+        request("POST", { ...seriesBody(), exclude: [] }),
+      );
+      setPreview(result.occurrences);
+      setOmit([]);
+      setKey(crypto.randomUUID());
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      setBusy(false);
+    }
   }
   function update(id: string, next: Partial<(typeof lines)[number]>) {
     setLines(
@@ -171,6 +222,24 @@ function BookingForm({
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (frequency) {
+      setBusy(true);
+      setError("");
+      try {
+        const result = await workspaceApi<{ appointments: string[] }>(
+          scope,
+          "/tenant/appointment-series",
+          request("POST", seriesBody(), { "Idempotency-Key": key }),
+        );
+        toast.success("Serie registrada");
+        saved(result.appointments[0]);
+      } catch (failure) {
+        setError(message(failure));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (!slot) return;
     setBusy(true);
     setError("");
@@ -264,7 +333,7 @@ function BookingForm({
           reset();
         }}
       />
-      {lines.map((line) => (
+      {lines.map((line, index) => (
         <fieldset className="booking-form-grid" key={line.id}>
           <legend>
             {group ? "Configuración de servicio del paquete" : "Servicio"}
@@ -287,6 +356,34 @@ function BookingForm({
             value={line.specialist}
             onChange={(value) => update(line.id, { specialist: value })}
           />
+          {!group && index > 0 && (
+            <label>
+              Inicio relativo en minutos
+              <input
+                type="number"
+                min="0"
+                max="720"
+                placeholder="Después del servicio anterior"
+                value={line.offset}
+                onChange={(event) =>
+                  update(line.id, { offset: event.target.value })
+                }
+              />
+            </label>
+          )}
+          {index > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = [...lines];
+                [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                setLines(next);
+                reset();
+              }}
+            >
+              Subir servicio
+            </button>
+          )}
           {!!line.service?.variants?.length && (
             <label>
               Variante
@@ -380,16 +477,117 @@ function BookingForm({
         <button
           type="button"
           className="button secondary"
-          onClick={search}
+          onClick={frequency ? previewSeries : search}
           disabled={
             busy || (!selection.services.length && !group) || !day || !time
           }
         >
-          Consultar disponibilidad
+          {frequency ? "Previsualizar serie" : "Consultar disponibilidad"}
         </button>
       </div>
       {slots?.length === 0 && (
-        <p role="status">No hay espacios disponibles en ese intervalo.</p>
+        <p role="status">
+          No hay espacios disponibles en ese intervalo. Si hay inicios
+          relativos, prueba quitarlos para reservar en secuencia.
+        </p>
+      )}
+      {!walkIn && (
+        <fieldset className="booking-form-grid">
+          <legend>Repetición</legend>
+          <label>
+            Frecuencia
+            <select
+              aria-label="Frecuencia"
+              value={frequency}
+              onChange={(event) => {
+                setFrequency(event.target.value);
+                reset();
+              }}
+            >
+              <option value="">Una cita</option>
+              <option value="WEEKLY">Semanal</option>
+              <option value="BIWEEKLY">Cada dos semanas</option>
+              <option value="MONTHLY">Mensual</option>
+              <option value="CUSTOM">Días específicos</option>
+            </select>
+          </label>
+          {frequency && (
+            <>
+              <label>
+                Ocurrencias
+                <input
+                  type="number"
+                  min={2}
+                  max={52}
+                  value={count}
+                  onChange={(event) => {
+                    setCount(Number(event.target.value));
+                    reset();
+                  }}
+                />
+              </label>
+              <label>
+                Fecha final opcional
+                <input
+                  type="date"
+                  value={until}
+                  onChange={(event) => {
+                    setUntil(event.target.value);
+                    reset();
+                  }}
+                />
+              </label>
+              {frequency === "CUSTOM" &&
+                [
+                  "Lunes",
+                  "Martes",
+                  "Miércoles",
+                  "Jueves",
+                  "Viernes",
+                  "Sábado",
+                  "Domingo",
+                ].map((name, index) => (
+                  <label key={name}>
+                    <input
+                      type="checkbox"
+                      checked={weekdays.includes(index)}
+                      onChange={(event) => {
+                        setWeekdays(
+                          event.target.checked
+                            ? [...weekdays, index]
+                            : weekdays.filter((day) => day !== index),
+                        );
+                        reset();
+                      }}
+                    />{" "}
+                    {name}
+                  </label>
+                ))}
+            </>
+          )}
+        </fieldset>
+      )}
+      {preview && (
+        <div className="notice" aria-label="Vista previa de la serie">
+          {preview.map((item) => (
+            <label key={item.index}>
+              <input
+                type="checkbox"
+                checked={omit.includes(item.index)}
+                onChange={(event) =>
+                  setOmit(
+                    event.target.checked
+                      ? [...omit, item.index]
+                      : omit.filter((value) => value !== item.index),
+                  )
+                }
+              />
+              {" Excluir "}
+              {dateKey(zone, item.start)} ·{" "}
+              {item.available ? "Disponible" : "En conflicto"}
+            </label>
+          ))}
+        </div>
       )}
       {!!slots?.length && (
         <label>
@@ -412,11 +610,18 @@ function BookingForm({
       {slot && (
         <section className="notice">
           <strong>Estimado {amount(slot.price_minor)}</strong>
-          <ul>
+          <p>
+            Visita de{" "}
+            {Math.round(
+              (Date.parse(slot.end) - Date.parse(slot.start)) / 60000,
+            )}{" "}
+            minutos
+          </p>
+          <ul className="booking-timeline">
             {slot.steps.map((item, index) => (
               <li key={index}>
                 {item.service_name} · {item.specialist_name} ·{" "}
-                {clock(item.start, zone)}
+                {clock(item.start, zone)}–{clock(item.end, zone)}
               </li>
             ))}
           </ul>
@@ -448,9 +653,20 @@ function BookingForm({
       <button
         type="submit"
         className="button primary"
-        disabled={busy || !slot || !(isNew ? name.trim().length >= 2 : person)}
+        disabled={
+          busy ||
+          !(isNew ? name.trim().length >= 2 : person) ||
+          (frequency
+            ? !preview?.some(
+                (item) => item.available && !omit.includes(item.index),
+              ) ||
+              preview.some(
+                (item) => !item.available && !omit.includes(item.index),
+              )
+            : !slot)
+        }
       >
-        Registrar cita
+        {frequency ? "Registrar serie" : "Registrar cita"}
       </button>
     </form>
   );
@@ -482,6 +698,22 @@ function Detail({
         scope,
         endpoint + "/history",
       ),
+  });
+  const communications = useQuery({
+    queryKey: ["appointment-communications", scope, id],
+    enabled: allowed("communications.view"),
+    queryFn: () =>
+      workspaceApi<
+        {
+          id: string;
+          kind: string;
+          status: string;
+          scheduled_at: string;
+          processed_at?: string;
+          attempts: number;
+          error_code?: string;
+        }[]
+      >(scope, endpoint + "/communications"),
   });
   const deposits = useQuery({
     queryKey: ["appointment-deposits", scope, id],
@@ -785,6 +1017,66 @@ function Detail({
           </ul>
         </details>
       )}
+      {communications.isEnabled && (
+        <details>
+          <summary>Comunicaciones</summary>
+          {communications.data?.length === 0 && (
+            <p>Sin comunicaciones registradas.</p>
+          )}
+          {communications.error && (
+            <p role="alert">{message(communications.error)}</p>
+          )}
+          {communications.data?.map((entry) => (
+            <div key={entry.id}>
+              {entry.kind.replace("appointment_", "").replaceAll("_", " ")} ·
+              SMTP ·{" "}
+              {
+                (
+                  {
+                    PENDING: "En cola",
+                    SENDING: "Procesando",
+                    SENT: "Aceptado por SMTP",
+                    SKIPPED: "Omitido",
+                    FAILED: "Fallido",
+                  } as Record<string, string>
+                )[entry.status]
+              }{" "}
+              · {entry.attempts} intentos ·{" "}
+              {clock(entry.scheduled_at, row.timezone)}
+              {entry.processed_at &&
+                " · Procesado " + clock(entry.processed_at, row.timezone)}
+              {entry.error_code && " · " + entry.error_code}
+              {allowed("communications.resend") &&
+                ["SENT", "FAILED"].includes(entry.status) &&
+                entry.kind !== "appointment_reminder" && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setError("");
+                      try {
+                        await workspaceApi(
+                          scope,
+                          endpoint + "/communications/" + entry.id + "/resend",
+                          request("POST"),
+                        );
+                        await communications.refetch();
+                        toast.success("Correo encolado");
+                      } catch (failure) {
+                        setError(message(failure));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Reenviar
+                  </button>
+                )}
+            </div>
+          ))}
+        </details>
+      )}
       {error && (
         <p role="alert" className="notice">
           {error}
@@ -804,6 +1096,7 @@ export function Agenda({
   route: string;
 }) {
   const cache = useQueryClient();
+  const connection = useAgendaLive(scope);
   const search = useSearchParams();
   const own = route === "mi-agenda";
   const [branch, setBranch] = useState(
@@ -824,6 +1117,11 @@ export function Agenda({
     time?: string;
   } | null>(null);
   const [details, setDetails] = useState(() => search.get("cita") ?? "");
+  const [resize, setResize] = useState<{
+    row: Appointment;
+    step: Step;
+    minutes: number;
+  }>();
   const [page, setPage] = useState(1);
   const [staffPage, setStaffPage] = useState(1);
   const month = day.slice(0, 7) + "-01";
@@ -859,7 +1157,7 @@ export function Agenda({
         scope,
         "/tenant/calendar" + (own ? "/my-agenda" : "") + "?" + parameters,
       ),
-    refetchInterval: 12000,
+    refetchInterval: connection === "Conectado" ? 60000 : 12000,
   });
   const staff = useQuery({
     queryKey: ["agenda-staff", scope, branch, day, specialist?.id, staffPage],
@@ -914,33 +1212,59 @@ export function Agenda({
       refresh();
       toast.success("Cita reprogramada");
     } catch (failure) {
+      refresh();
       toast.error(message(failure));
     }
   }
   function card(row: Appointment) {
+    const movable = [
+      "CONFIRMED",
+      "PENDING_CONFIRMATION",
+      "PENDING_DEPOSIT",
+    ].includes(row.status);
     return (
-      <button
-        key={row.id}
-        type="button"
-        className="booking-event"
-        draggable={
+      <div key={row.id} className="booking-card">
+        <button
+          type="button"
+          className="booking-event"
+          draggable={canMove && movable}
+          onDragStart={(event) =>
+            event.dataTransfer.setData("text/plain", row.id)
+          }
+          onClick={() => setDetails(row.id)}
+          title={row.customer_name + " · " + labels[row.status]}
+        >
+          <small>
+            {clock(row.start, row.timezone)} · {labels[row.status]}
+          </small>
+          <strong>{row.customer_name}</strong>
+          {row.series_key && <small>Serie recurrente</small>}
+          <span>
+            {row.services.map((step) => step.service_name).join(", ")}
+          </span>
+        </button>
+        {movable &&
           canMove &&
-          ["CONFIRMED", "PENDING_CONFIRMATION", "PENDING_DEPOSIT"].includes(
-            row.status,
-          )
-        }
-        onDragStart={(event) =>
-          event.dataTransfer.setData("text/plain", row.id)
-        }
-        onClick={() => setDetails(row.id)}
-        title={row.customer_name + " · " + labels[row.status]}
-      >
-        <small>
-          {clock(row.start, row.timezone)} · {labels[row.status]}
-        </small>
-        <strong>{row.customer_name}</strong>
-        <span>{row.services.map((step) => step.service_name).join(", ")}</span>
-      </button>
+          me.permissions.includes("tenant.appointments.update") &&
+          row.services.map((step) => (
+            <input
+              key={step.id}
+              type="range"
+              min={1}
+              max={720}
+              step={1}
+              aria-label={"Redimensionar " + step.service_name}
+              value={
+                resize?.row.id === row.id && resize.step.id === step.id
+                  ? resize.minutes
+                  : step.duration
+              }
+              onChange={(event) =>
+                setResize({ row, step, minutes: Number(event.target.value) })
+              }
+            />
+          ))}
+      </div>
     );
   }
   const columns = staff.data?.items ?? [];
@@ -948,6 +1272,12 @@ export function Agenda({
     <section className="booking-agenda">
       <header className="booking-actions booking-heading">
         <h1>{own ? "Mi agenda" : route === "citas" ? "Citas" : "Agenda"}</h1>
+        <span className="muted" role="status">
+          {connection}
+        </span>
+        <button type="button" onClick={refresh}>
+          Actualizar
+        </button>
         {canCreate && (
           <button
             type="button"
@@ -958,6 +1288,55 @@ export function Agenda({
           </button>
         )}
       </header>
+      {route === "citas" && branch && (
+        <SeriesManagement
+          scope={scope}
+          branch={branch}
+          zone={zone}
+          open={setDetails}
+          canMove={canMove}
+          canCancel={me.permissions.includes("tenant.appointments.cancel")}
+        />
+      )}
+      {resize && (
+        <div
+          className="panel booking-actions"
+          aria-label="Vista previa de duración"
+        >
+          <strong>
+            {resize.step.service_name} · {resize.step.duration} →{" "}
+            {resize.minutes} min
+          </strong>
+          <button type="button" onClick={() => setResize(undefined)}>
+            Descartar duración
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await workspaceApi(
+                  scope,
+                  "/tenant/appointments/" + resize.row.id + "/reschedule",
+                  request("POST", {
+                    version: resize.row.version,
+                    start: resize.row.start,
+                    step_id: resize.step.id,
+                    duration_minutes: resize.minutes,
+                  }),
+                );
+                toast.success("Duración actualizada");
+              } catch (failure) {
+                toast.error(message(failure));
+              } finally {
+                setResize(undefined);
+                refresh();
+              }
+            }}
+          >
+            Confirmar duración
+          </button>
+        </div>
+      )}
       <div className="panel booking-form">
         <div className="booking-actions">
           <button

@@ -76,6 +76,8 @@ En desarrollo, el buzón `backend/var/mail` sigue disponible para recuperación 
 
 ## Documentación
 
+La Fase 4.1 añade simultaneidad, sincronización de agenda, series, comunicaciones y reporte consolidado. Ejecuta las revisiones 0010 y 0011 con `python -m alembic upgrade head` y luego `python -m app.cli seed`. [Entrega de la Fase 4.1](docs/FASE_4_1_ENTREGA.md)
+
 La agenda se abre en `/app/agenda`. Actualiza a la migración 0009, ejecuta el seed para cargar los permisos y arranca el worker para procesar vencimientos y recordatorios. El demo añade citas a Bella Studio y Glamour Nails cuando sus horarios lo permiten. [Entrega de la Fase 4](docs/FASE_4_ENTREGA.md)
 
 - [Instalación local y Docker](docs/INSTALACION_LOCAL.md)

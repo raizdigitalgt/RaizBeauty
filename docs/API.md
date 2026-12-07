@@ -1,5 +1,14 @@
 # API REST
 
+## Estabilización de agenda
+
+- `WS /tenant/calendar/live?scope=tenant:sucursal&after=secuencia` envía invalidaciones autenticadas.
+- `POST /tenant/appointments/{id}/reschedule?preview=true` verifica un cambio sin persistirlo. El campo `step_id` selecciona el servicio a ajustar.
+- `GET /tenant/appointment-series` lista series y `POST /tenant/appointment-series/{id}/reschedule/{occurrence}` mueve ocurrencias futuras en conjunto.
+- `GET /tenant/appointments/{id}/communications` proyecta el historial. `POST /tenant/appointments/{id}/communications/{message}/resend` encola un reenvío. La respuesta 202 indica encolado.
+- `POST /tenant/deposits/{id}/refund` registra una devolución ya realizada. El registro de anticipo acepta una clave idempotente opcional.
+- `GET /tenant/reports/consolidated-appointments` acepta parámetros `branch_id` repetidos y formatos JSON, CSV, Excel y PDF.
+
 ## Agenda y reservaciones de la Fase 4
 
 Las rutas usan el prefijo `/api/v1`. El identificador de cliente y los filtros de citas se validan con el tenant y las sucursales de sesión.

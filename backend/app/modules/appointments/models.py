@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base, Entity, Updated, UTCDateTime
@@ -92,6 +92,35 @@ class BookingEvent(Base, Entity):
     actor_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     kind: Mapped[str] = mapped_column(String(36))
     details: Mapped[dict] = mapped_column(JSON)
+
+
+class AgendaSignal(Base):
+    __tablename__ = "agenda_signals"
+    __table_args__ = (
+        Index("ix_agenda_signals_tenant_sequence", "tenant_id", "sequence"),
+        {"sqlite_autoincrement": True},
+    )
+    sequence: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    branch_id: Mapped[str | None] = mapped_column(ForeignKey("branches.id"))
+    kind: Mapped[str] = mapped_column(String(48))
+
+
+class CustomerMessage(Base, Updated):
+    __tablename__ = "booking_customer_messages"
+    __table_args__ = (Index("ix_booking_messages_due", "status", "due_at"),)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    appointment_id: Mapped[str | None] = mapped_column(ForeignKey("appointments.id"), index=True)
+    customer_id: Mapped[str] = mapped_column(ForeignKey("customers.id"))
+    key: Mapped[str] = mapped_column(String(190), unique=True)
+    kind: Mapped[str] = mapped_column(String(48))
+    status: Mapped[str] = mapped_column(String(16), default="PENDING")
+    due_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    processed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    attempts: Mapped[int] = mapped_column(default=0)
+    error_code: Mapped[str | None] = mapped_column(String(32))
+    payload: Mapped[str] = mapped_column(Text)
 
 
 class BookingRequest(Base, Entity):

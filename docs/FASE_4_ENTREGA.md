@@ -47,6 +47,8 @@ El esquema de OpenAPI registró 322 operaciones. La validación se hizo en Windo
 
 ## Límites actuales
 
+Esta sección describe el estado al cierre de la Fase 4. Consulta [Fase 4.1](FASE_4_1_ENTREGA.md) para el alcance y la validación más recientes.
+
 Las actualizaciones del panel usan consultas periódicas. El motor reserva pasos secuenciales. El calendario permite arrastrar citas y la duración de un servicio único se ajusta mediante formulario. La administración de series se realiza por API y permite cancelar ocurrencias futuras. El calendario y los formularios introducidos en esta fase usan selectores paginados. Los formularios clásicos y la matriz de la Fase 3.1 conservan sus selectores anteriores.
 
 El worker genera recordatorios internos y encola correo para administradores inscritos mediante el sistema existente. Falta la entrega automática a contactos del CRM y la notificación de todas las transiciones de citas y ofertas. El portal permite elegir varios servicios cuando la política lo habilita, con paquetes disponibles por API. Los reportes ofrecen JSON y CSV, con Excel y PDF para planes y usuarios autorizados. Quedan pendientes el reporte consolidado multisucursal y el tablero ampliado de métricas.

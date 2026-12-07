@@ -1,5 +1,7 @@
 # Respaldos y restauración aislada
 
+Las revisiones 0010 y 0011 añaden señales y comunicaciones de agenda. La copia incluye sus secuencias, estados y vencimientos. Mantén detenido el worker sobre una copia restaurada hasta conciliar los mensajes con el proveedor, en especial los que se encontraban arrendados durante el respaldo.
+
 La revisión 0009 incluye citas, servicios históricos, ocupaciones, eventos, anticipos, comprobantes privados y vencimientos. Una retención restaurada solo puede reservar capacidad antes de su vencimiento UTC original. Los backups restaurados incluyen la deduplicación persistida en su fecha de corte. Reconciliar entregas externas posteriores antes de activar el worker sobre una restauración.
 
 Define `BACKUP_DIR` fuera del repositorio y fuera de directorios publicados. Restringe el acceso al usuario del servicio. En Windows, aplica permisos del sistema de archivos al directorio. En **Superadmin → Respaldos** puedes crear, verificar y descargar un respaldo autorizado. La descarga solicita contraseña actual y, si está habilitado, un factor TOTP o código de recuperación.

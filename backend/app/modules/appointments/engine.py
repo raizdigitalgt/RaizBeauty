@@ -26,7 +26,9 @@ from app.modules.operations.service import half_up, offer_for, record
 
 
 def conflict():
-    return HTTPException(409, "El horario ya no está disponible. Selecciona otro horario.")
+    return HTTPException(
+        409, "El horario ya no está disponible. Revisa la compatibilidad o selecciona otra hora."
+    )
 
 
 def active_allocations(db, tenant, start, end, *, appointment=None, hold=None):
@@ -103,6 +105,8 @@ def steps_for(db, tenant, branch, selection, public):
     choices = selection.services
     if selection.package_id:
         package = record(db, tenant, m.Package, selection.package_id, active=True)
+        if public and not package.data.get("public"):
+            raise HTTPException(404, "Paquete no disponible.")
         if package.data["branches"] and branch.id not in package.data["branches"]:
             raise conflict()
         overrides = {str(choice.service_id): choice for choice in choices}
@@ -114,6 +118,8 @@ def steps_for(db, tenant, branch, selection, public):
         choices = []
         for item in items:
             choice = overrides.get(item["service_id"]) or Choice(service_id=item["service_id"])
+            if choice.offset_minutes is not None:
+                raise HTTPException(422, "El paquete conserva su orden secuencial.")
             if item["variant_codes"] and choice.variant_code not in item["variant_codes"]:
                 raise HTTPException(422, "Selecciona una variante autorizada del paquete.")
             choices.append(choice)
@@ -197,6 +203,17 @@ class ReservationEngine:
         self.worker_hours = {}
         self.station_hours = {}
         self.calculations = {}
+        self.parallel = {
+            frozenset(item["service_ids"])
+            for item in (rules.data.get("parallel_services", []) if rules else [])
+            if item["branch_id"] == branch.id
+        }
+        self.explicit = any(choice.offset_minutes is not None for _, choice in self.steps)
+        if self.explicit and public and not (rules and rules.data.get("public_parallel")):
+            raise HTTPException(422, "El portal ofrece servicios secuenciales.")
+        first = self.steps[0][1].offset_minutes
+        if first not in {None, 0}:
+            raise HTTPException(422, "El primer servicio debe comenzar con la visita.")
 
     def schedule(self, cache, row, days, compute):
         for day in days:
@@ -207,7 +224,7 @@ class ReservationEngine:
                 cache[key] = compute(row, self.branch, day, self.days[day])
         return [interval for day in days for interval in cache[row.id, day]]
 
-    def candidates(self, service, choice, start, index):
+    def candidates(self, service, choice, start, index, assigned):
         day = start.astimezone(self.zone).date()
         choice_id = str(choice.specialist_id) if choice.specialist_id else None
         needs = requirements(service, self.branch.id)
@@ -236,7 +253,16 @@ class ReservationEngine:
                     estimate[key] for key in ("duration", "preparation", "cleanup")
                 )
             finish = start + timedelta(minutes=duration + preparation + cleanup)
-            if finish > self.end or peak_load(self.occupied[worker.id], start, finish):
+            overlaps = [step for step in assigned if step["start"] < finish and start < step["end"]]
+            if (
+                finish > self.end
+                or peak_load(self.occupied[worker.id], start, finish)
+                or any(
+                    step["specialist_id"] == worker.id
+                    or frozenset((step["service_id"], service.id)) not in self.parallel
+                    for step in overlaps
+                )
+            ):
                 continue
             last = (finish - timedelta(microseconds=1)).astimezone(self.zone).date()
             days = [day + timedelta(days=index) for index in range((last - day).days + 1)]
@@ -250,8 +276,7 @@ class ReservationEngine:
                 self.schedule(self.worker_hours, worker, days, worker_windows), start, finish
             ):
                 continue
-            resources = self.resources(service, start, finish, days, needs)
-            if resources is not None:
+            for resources in self.resource_choices(service, start, finish, days, needs, overlaps):
                 deposit = service.data.get("deposit", 0)
                 if service.data.get("deposit_type") == "PERCENT":
                     deposit = half_up(Decimal(estimate["price_minor"] * deposit) / 10000)
@@ -262,6 +287,7 @@ class ReservationEngine:
                     "specialist_id": worker.id,
                     "specialist_name": worker.data["professional_name"] or worker.name,
                     "variant_code": choice.variant_code,
+                    "offset_minutes": choice.offset_minutes,
                     "start": start,
                     "end": finish,
                     "price_minor": estimate["price_minor"],
@@ -274,9 +300,10 @@ class ReservationEngine:
                     "deposit_minor": deposit,
                 }
 
-    def resources(self, service, start, end, days, needs):
+    def resource_choices(self, service, start, end, days, needs, assigned):
         if not needs:
-            return []
+            yield []
+            return
         stations = [
             row
             for row in self.stations
@@ -284,28 +311,70 @@ class ReservationEngine:
             and (not row.data.get("service_ids") or service.id in row.data["service_ids"])
             and covers(self.schedule(self.station_hours, row, days, station_windows), start, end)
         ]
+        proposed = defaultdict(list)
+        for step in assigned:
+            for resource in step["resources"]:
+                proposed[resource["resource_id"]].append(
+                    SimpleNamespace(
+                        start=step["start"],
+                        end=step["end"],
+                        quantity=resource["quantity"],
+                    )
+                )
         capacity = {
-            row.id: max(0, row.data["capacity"] - peak_load(self.occupied[row.id], start, end))
+            row.id: max(
+                0,
+                row.data["capacity"]
+                - peak_load(
+                    [*self.occupied[row.id], *proposed[row.id]],
+                    start,
+                    end,
+                ),
+            )
             for row in stations
         }
-        return distribute(stations, capacity, needs)
+        seen = set()
+        for rotation in range(min(len(stations), 12) if self.explicit and stations else 1):
+            order = stations[rotation:] + stations[:rotation]
+            result = distribute(order, capacity, needs)
+            if result is not None:
+                signature = tuple(
+                    sorted((item["resource_id"], item["quantity"]) for item in result)
+                )
+                if signature not in seen:
+                    seen.add(signature)
+                    yield result
 
     def at(self, start):
         failed = set()
+        attempts = 0
 
-        def solve(index, current):
+        def solve(index, current, assigned):
+            nonlocal attempts
             if index == len(self.steps):
-                return []
-            if (index, current) in failed:
+                return assigned
+            if (index, current) in failed or attempts >= 3000:
                 return None
-            for step in self.candidates(*self.steps[index], current, index):
-                following = solve(index + 1, step["end"])
+            service, choice = self.steps[index]
+            begin = (
+                current
+                if choice.offset_minutes is None
+                else start + timedelta(minutes=choice.offset_minutes)
+            )
+            if assigned and begin < assigned[-1]["start"]:
+                return None
+            for step in self.candidates(service, choice, begin, index, assigned):
+                attempts += 1
+                following = solve(index + 1, max(current, step["end"]), [*assigned, step])
                 if following is not None:
-                    return [step, *following]
-            failed.add((index, current))
+                    return following
+                if attempts >= 3000:
+                    break
+            if not self.explicit:
+                failed.add((index, current))
             return None
 
-        steps = solve(0, start)
+        steps = solve(0, start, [])
         if steps is None:
             return None
         price = sum(step["price_minor"] for step in steps)
@@ -315,7 +384,10 @@ class ReservationEngine:
             )
         return {
             "start": start,
-            "end": steps[-1]["end"],
+            "end": max(step["end"] for step in steps),
+            "work_minutes": sum(
+                step["duration"] + step["preparation"] + step["cleanup"] for step in steps
+            ),
             "price_minor": price,
             "deposit_minor": min(price, sum(step["deposit_minor"] for step in steps)),
             "steps": steps,

@@ -13,6 +13,7 @@ from app.database import models  # noqa: F401
 from app.database.base import utcnow
 from app.database.connection import engine
 from app.modules.appointments.automation import booking_tick
+from app.modules.appointments.messages import deliver_customer_messages
 from app.modules.audit.service import audit
 from app.modules.automation.models import JobExecution, ScheduledJob
 from app.modules.backups.models import BackupRecord
@@ -36,6 +37,7 @@ from app.modules.communications.service import (
 )
 from app.modules.notifications.models import Notification
 from app.modules.notifications.service import recipients
+from app.modules.pos.service import sync_accounts
 from app.modules.settings.models import PlatformSettings
 from app.modules.tenants.models import Tenant, TenantMembership
 from app.modules.users.models import User
@@ -46,6 +48,8 @@ def provision(db):
         db.add(ScheduledJob(key="subscriptions", due_at=utcnow(), enabled=True))
     if not db.scalar(select(ScheduledJob.id).where(ScheduledJob.key == "appointments")):
         db.add(ScheduledJob(key="appointments", due_at=utcnow(), enabled=True))
+    if not db.scalar(select(ScheduledJob.id).where(ScheduledJob.key == "sale_accounts")):
+        db.add(ScheduledJob(key="sale_accounts", due_at=utcnow(), enabled=True))
 
 
 def dedup(db, job, key):
@@ -185,7 +189,10 @@ def process_jobs(*, force=False):
 
 
 def run_job(db, job, now):
-    if job.key == "appointments":
+    if job.key == "sale_accounts":
+        sync_accounts(db)
+        job.due_at = now + timedelta(minutes=1)
+    elif job.key == "appointments":
         booking_tick(db, job, now, dedup)
         job.due_at = now + timedelta(minutes=1)
     elif job.key == "subscriptions":
@@ -304,6 +311,7 @@ def run_cycle(force=False, *, manual=False):
     try:
         completed = process_jobs(force=force)
         deliver_outbox()
+        deliver_customer_messages()
     except Exception:
         heartbeat("FAILED")
         raise

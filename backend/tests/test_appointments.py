@@ -546,7 +546,7 @@ def test_package_quotes_versions_resize_and_restored_history(client, monkeypatch
         manifest = restore_isolated(
             db.get(BackupRecord, backup.json()["id"]), tmp_path / "restored"
         )
-    assert manifest["revision"] == "0009"
+    assert manifest["revision"] == "0012"
     copy = create_engine("sqlite:///" + (tmp_path / "restored" / "restored.sqlite3").as_posix())
     try:
         with Session(copy) as db:

@@ -13,6 +13,7 @@ from app.database.base import utcnow
 from app.dependencies.access import DB
 from app.modules.appointments import models as a
 from app.modules.appointments import schemas as s
+from app.modules.appointments.realtime import signal
 from app.modules.appointments.router import Idempotency, availability
 from app.modules.appointments.service import (
     allocate,
@@ -33,7 +34,7 @@ from app.modules.operations.public import (
     public_service_rows,
     public_staff,
 )
-from app.modules.operations.service import offer_for
+from app.modules.operations.service import offer_for, record
 from app.modules.tenants.models import Branch, Tenant
 from app.shared.api import required
 
@@ -96,12 +97,38 @@ def booking_options(slug: str, db: DB):
         }
         for row, _, branches in public_service_rows(db, tenant)
     ]
+    by_id = {item["id"]: set(item["branches"]) for item in services}
+    packages = []
+    if rules.multiple_services:
+        for item in db.scalars(
+            select(m.Package)
+            .filter_by(tenant_id=tenant.id, state="ACTIVE")
+            .order_by(m.Package.name)
+        ):
+            if not item.data.get("public"):
+                continue
+            steps = item.data["items"]
+            if not steps or any(step["service_id"] not in by_id for step in steps):
+                continue
+            available = set.intersection(*(by_id[step["service_id"]] for step in steps))
+            if item.data["branches"]:
+                available.intersection_update(item.data["branches"])
+            if available:
+                packages.append(
+                    {
+                        "id": item.id,
+                        "name": item.name,
+                        "branches": sorted(available),
+                        "steps": steps,
+                    }
+                )
     return {
         "branches": [
             {"id": row.id, "name": row.name, "timezone": row.timezone}
             for row in active_branches(db, tenant)
         ],
         "services": services,
+        "packages": packages,
         "specialists": [
             {
                 "id": row.id,
@@ -117,6 +144,7 @@ def booking_options(slug: str, db: DB):
                 "choose_specialist",
                 "automatic_specialist",
                 "multiple_services",
+                "public_parallel",
                 "require_email",
                 "cancellation",
                 "rescheduling",
@@ -134,7 +162,12 @@ def enforce_public_selection(db, tenant, selection, branch, rules, *, exact):
     if not rules.choose_specialist and any(choice.specialist_id for choice in selection.services):
         raise HTTPException(422, "El salón asignará al especialista.")
     if not rules.automatic_specialist and (
-        selection.package_id or any(not choice.specialist_id for choice in selection.services)
+        any(not choice.specialist_id for choice in selection.services)
+        or (
+            selection.package_id
+            and len(selection.services)
+            != len(record(db, tenant, m.Package, selection.package_id, active=True).data["items"])
+        )
     ):
         raise HTTPException(422, "Selecciona un especialista para cada servicio.")
     if exact:
@@ -218,6 +251,7 @@ def hold_slot(
         db.flush()
         for step in plan["steps"]:
             allocate(db, tenant.id, branch.id, step, hold=row.id)
+        signal(db, tenant.id, branch.id, "availability.changed")
         return {"id": row.id, "expires_at": row.expires_at, "summary": public_plan(plan)}
 
     return idempotent(db, tenant.id, owner, "hold", key, body.model_dump(mode="json"), execute)
@@ -242,6 +276,12 @@ def release_hold(slug: str, identifier: UUID, db: DB, session: SessionToken):
     if row.status == "ACTIVE":
         row.status = "EXPIRED" if row.expires_at <= utcnow() else "RELEASED"
         release(db, a.Allocation.hold_id == row.id)
+        signal(
+            db,
+            tenant.id,
+            row.branch_id,
+            "reservation_hold.expired" if row.status == "EXPIRED" else "availability.changed",
+        )
         db.commit()
     return {"status": row.status}
 

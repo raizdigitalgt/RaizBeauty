@@ -8,6 +8,7 @@ from app.modules.commercial import models as commercial  # noqa: F401
 from app.modules.communications import models as communications  # noqa: F401
 from app.modules.notifications import models as notifications  # noqa: F401
 from app.modules.operations import models as operations  # noqa: F401
+from app.modules.pos import models as pos  # noqa: F401
 from app.modules.roles import models as roles  # noqa: F401
 from app.modules.sessions import models as sessions  # noqa: F401
 from app.modules.settings import models as settings  # noqa: F401

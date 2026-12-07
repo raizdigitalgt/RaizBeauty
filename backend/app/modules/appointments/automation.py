@@ -4,6 +4,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select, update
 
 from app.modules.appointments import models as a
+from app.modules.appointments.messages import queue
+from app.modules.appointments.realtime import signal
 from app.modules.appointments.service import log_event, release, settings
 from app.modules.communications.service import queue_tenant
 from app.modules.notifications.models import Notification
@@ -17,6 +19,7 @@ def booking_tick(db, job, now, dedup):
     )
     for hold in holds:
         hold.status = "EXPIRED"
+        signal(db, hold.tenant_id, hold.branch_id, "reservation_hold.expired")
         release(db, a.Allocation.hold_id == hold.id)
         db.execute(
             update(a.WaitlistEntry)
@@ -84,3 +87,13 @@ def booking_tick(db, job, now, dedup):
                 )
             )
         queue_tenant(db, row.tenant_id, "appointment_reminder", key, values={"vencimiento": date})
+        queue(
+            db,
+            row.tenant_id,
+            row.branch_id,
+            row.customer_id,
+            "appointment_reminder",
+            key,
+            appointment=row,
+            expires=row.start,
+        )

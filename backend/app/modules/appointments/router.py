@@ -398,6 +398,63 @@ def history(identifier: UUID, db: DB, ctx=authorize("appointments.history.view")
     ]
 
 
+@router.get("/appointments/{identifier}/communications")
+def communications(identifier: UUID, db: DB, ctx=authorize("appointments.communications.view")):
+    row = get_appointment(db, ctx, identifier)
+    return [
+        {
+            "id": item.id,
+            "kind": item.kind,
+            "channel": "SMTP",
+            "status": item.status,
+            "scheduled_at": item.created_at,
+            "processed_at": item.processed_at,
+            "attempts": item.attempts,
+            "error_code": item.error_code,
+        }
+        for item in db.scalars(
+            select(a.CustomerMessage)
+            .filter_by(appointment_id=row.id)
+            .order_by(a.CustomerMessage.created_at.desc())
+            .limit(100)
+        )
+    ]
+
+
+@router.post("/appointments/{identifier}/communications/{message_id}/resend", status_code=202)
+def resend(
+    identifier: UUID,
+    message_id: UUID,
+    db: DB,
+    request: Request,
+    ctx=authorize("appointments.communications.resend"),
+):
+    from app.modules.appointments.messages import queue
+
+    row = get_appointment(db, ctx, identifier)
+    item = required(
+        db.scalar(
+            select(a.CustomerMessage).filter_by(
+                id=str(message_id), appointment_id=row.id, tenant_id=ctx.id
+            )
+        )
+    )
+    if item.status not in {"SENT", "FAILED"} or item.kind == "appointment_reminder":
+        raise HTTPException(409, "Este mensaje no puede reenviarse.")
+    if row.status in {"CANCELLED", "NO_SHOW"} and item.kind != "appointment_cancelled":
+        raise HTTPException(409, "La comunicación ya no corresponde al estado de la cita.")
+    key = item.key.split(":resend:", 1)[0] + ":resend:" + utcnow().date().isoformat()
+    if db.scalar(select(a.CustomerMessage.id).filter_by(key=key)):
+        raise HTTPException(429, "Esta comunicación ya se reenvió hoy.")
+    queue(db, row.tenant_id, row.branch_id, row.customer_id, item.kind, key, appointment=row)
+    db.flush()
+    if not db.scalar(select(a.CustomerMessage.id).filter_by(key=key)):
+        raise HTTPException(409, "No hay un correo autorizado para la cita.")
+    log_event(db, row, user_id(ctx), request, "communication_resent", message_id=item.id)
+    db.commit()
+    return {"status": "PENDING"}
+
+
 @router.patch("/appointments/{identifier}")
 def edit(
     identifier: UUID, body: s.Edit, db: DB, request: Request, ctx=authorize("appointments.update")
@@ -417,6 +474,7 @@ def move(
     body: s.Reschedule,
     db: DB,
     request: Request,
+    preview: bool = False,
     ctx=authorize("appointments.reschedule"),
 ):
     if body.duration_minutes is not None:
@@ -426,6 +484,10 @@ def move(
     if body.start < utcnow():
         raise HTTPException(422, "Selecciona un horario futuro.")
     reschedule(db, row, branch, body, user_id(ctx), request)
+    if preview:
+        result = display(db, ctx, row)
+        db.rollback()
+        return result
     db.commit()
     return display(db, ctx, row)
 
@@ -517,9 +579,28 @@ def add_deposit(
     body: s.DepositInput,
     db: DB,
     request: Request,
+    key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=12, max_length=100)
+    ] = None,
     ctx=authorize("appointments.deposits.create"),
 ):
     row = get_appointment(db, ctx, identifier)
+    if key:
+        return idempotent(
+            db,
+            ctx.id,
+            user_id(ctx),
+            "deposit",
+            key,
+            {"appointment": row.id, **body.model_dump(mode="json")},
+            lambda: store_deposit(db, ctx, row, body, request),
+        )
+    result = store_deposit(db, ctx, row, body, request)
+    db.commit()
+    return result
+
+
+def store_deposit(db, ctx, row, body, request):
     check_version(row, body.version)
     if row.status not in MOVABLE or body.amount_minor > row.price_minor - row.deposit_received:
         raise HTTPException(409, "El monto o estado de la cita no permite registrar el anticipo.")
@@ -544,7 +625,6 @@ def add_deposit(
         deposit=deposit.id,
         amount_minor=deposit.amount_minor,
     )
-    db.commit()
     return deposit
 
 
@@ -577,6 +657,37 @@ def review_deposit(
         "deposit_reviewed",
         deposit=deposit.id,
         status=deposit.status,
+    )
+    db.commit()
+    return deposit
+
+
+@router.post("/deposits/{identifier}/refund")
+def record_refund(
+    identifier: UUID,
+    body: s.Version,
+    db: DB,
+    request: Request,
+    ctx=authorize("appointments.deposits.confirm"),
+):
+    deposit = required(db.scalar(select(a.Deposit).filter_by(id=str(identifier), tenant_id=ctx.id)))
+    row = get_appointment(db, ctx, deposit.appointment_id)
+    check_version(row, body.version)
+    if deposit.status != "REFUND_REQUIRED" or not body.reason.strip():
+        raise HTTPException(
+            409, "Verifica que la devolución esté pendiente e indica su referencia."
+        )
+    deposit.status = "REFUNDED"
+    row.deposit_received -= deposit.amount_minor
+    row.version += 1
+    log_event(
+        db,
+        row,
+        user_id(ctx),
+        request,
+        "deposit_refund_recorded",
+        deposit=deposit.id,
+        amount_minor=deposit.amount_minor,
     )
     db.commit()
     return deposit

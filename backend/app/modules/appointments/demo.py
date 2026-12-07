@@ -1,4 +1,5 @@
 from datetime import timedelta
+from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
@@ -7,8 +8,14 @@ from sqlalchemy import select
 from app.database.base import utcnow
 from app.modules.appointments import models as a
 from app.modules.appointments.schemas import Selection
-from app.modules.appointments.service import exact_plan, persist_appointment
+from app.modules.appointments.service import (
+    appointment_steps,
+    exact_plan,
+    persist_appointment,
+    release,
+)
 from app.modules.operations import models as m
+from app.modules.operations.router import policy
 from app.modules.tenants.models import Branch, Tenant, TenantMembership
 from app.modules.users.models import User
 
@@ -19,6 +26,8 @@ def seed_demo_appointments(db):
             if branch.is_primary:
                 link_demo_specialist(db, tenant, branch)
             seed_branch(db, tenant, branch)
+            if branch.is_primary:
+                seed_parallel_sample(db, tenant, branch)
 
 
 def link_demo_specialist(db, tenant, branch):
@@ -117,10 +126,92 @@ def seed_branch(db, tenant, branch):
         )
         row.status = status[position]
         if row.status in {"NO_SHOW", "CANCELLED"}:
-            from app.modules.appointments.service import release
-
             release(db, a.Allocation.appointment_id == row.id)
         if row.status == "CANCELLED":
             row.cancelled_at = row.start - timedelta(hours=1)
             row.cancellation_reason = "Demostración"
         inserted = position + 1
+
+
+def seed_parallel_sample(db, tenant, branch):
+    series = str(uuid5(NAMESPACE_URL, f"raiz-demo-41:{tenant.id}"))
+    if db.scalar(
+        select(a.Appointment.id).filter_by(tenant_id=tenant.id, series_key=series).limit(1)
+    ):
+        return
+    workers = [
+        row
+        for row in db.scalars(
+            select(m.Employee)
+            .filter_by(tenant_id=tenant.id, state="ACTIVE")
+            .order_by(m.Employee.code)
+        )
+        if row.code.startswith("DEMO-E")
+        and branch.id in row.data["branches"]
+        and row.data["assignments"]
+    ]
+    if len(workers) < 2:
+        return
+    first, second = workers[:2]
+    left = first.data["assignments"][0]["service_id"]
+    right = next(
+        (item["service_id"] for item in second.data["assignments"] if item["service_id"] != left),
+        None,
+    )
+    customer = next(
+        (
+            item
+            for item in db.scalars(
+                select(m.Customer)
+                .filter_by(tenant_id=tenant.id, state="ACTIVE")
+                .order_by(m.Customer.code)
+            )
+            if item.code.startswith("DEMO-C") and item.data["branch_id"] == branch.id
+        ),
+        None,
+    )
+    if not right or not customer:
+        return
+    booking = policy(db, tenant.id, "booking")
+    if booking is None:
+        booking = m.Policy(tenant_id=tenant.id, name="booking", data={})
+        db.add(booking)
+    prior = booking.data.get("parallel_services", [])
+    if not any(
+        item["branch_id"] == branch.id and set(item["service_ids"]) == {left, right}
+        for item in prior
+    ):
+        booking.data = {
+            **booking.data,
+            "parallel_services": [*prior, {"branch_id": branch.id, "service_ids": [left, right]}],
+        }
+    now = utcnow().astimezone(ZoneInfo(branch.timezone))
+    for weeks in (-2, 1, 2):
+        start = (now + timedelta(days=(7 - now.weekday()) % 7, weeks=weeks)).replace(
+            hour=14, minute=0, second=0, microsecond=0
+        )
+        selection = Selection(
+            branch_id=branch.id,
+            start=start,
+            services=[
+                {"service_id": left, "specialist_id": first.id},
+                {"service_id": right, "specialist_id": second.id, "offset_minutes": 0},
+            ],
+        )
+        try:
+            with db.begin_nested():
+                plan = exact_plan(db, tenant.id, branch, selection)
+                row = persist_appointment(
+                    db, tenant, branch, selection, plan, customer, None, origin="DEMO"
+                )
+                row.series_key = series
+                if weeks < 0:
+                    row.status = "COMPLETED"
+                    performed, cancelled = appointment_steps(db, row.id)
+                    performed.status = "COMPLETED"
+                    performed.actual_start, performed.actual_end = performed.start, performed.end
+                    performed.performed_by = performed.specialist_id
+                    cancelled.status = "CANCELLED"
+                    release(db, a.Allocation.step_id == cancelled.id)
+        except HTTPException:
+            continue

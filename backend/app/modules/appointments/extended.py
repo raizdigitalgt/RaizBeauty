@@ -1,27 +1,33 @@
 from calendar import monthrange
 from collections import Counter, defaultdict
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, Query, Request
 from pydantic import AwareDatetime
+from sqlalchemy import select
 
 from app.database.base import utcnow
 from app.dependencies.access import DB
 from app.modules.appointments import models as a
 from app.modules.appointments import schemas as s
 from app.modules.appointments.engine import active_allocations
+from app.modules.appointments.messages import queue
+from app.modules.appointments.realtime import signal
 from app.modules.appointments.router import Idempotency, router, user_id
 from app.modules.appointments.service import (
     allocate,
     appointment_steps,
     create_customer,
     exact_plan,
+    get_appointment,
     idempotent,
     list_scope,
+    log_event,
     persist_appointment,
     release,
+    reschedule,
     settings,
     transition,
 )
@@ -76,6 +82,7 @@ def waiting_view(db, row):
 
 
 def waiting_event(db, ctx, request, row, action):
+    signal(db, ctx.id, row.branch_id, "waitlist.updated")
     audit(
         db,
         request,
@@ -176,6 +183,16 @@ def offer_waiting(
         allocate(db, ctx.id, branch.id, step, hold=hold.id)
     row.status, row.hold_id = "OFFERED", hold.id
     waiting_event(db, ctx, request, row, "offered")
+    queue(
+        db,
+        ctx.id,
+        branch.id,
+        row.customer_id,
+        "appointment_slot_offered",
+        f"offer:{hold.id}",
+        start=body.start,
+        expires=hold.expires_at,
+    )
     db.commit()
     return waiting_view(db, row)
 
@@ -238,17 +255,42 @@ def occurrences(db, tenant, branch, body):
         raise HTTPException(422, "Revisa las ocurrencias de la serie.")
     zone = ZoneInfo(branch.timezone)
     first = body.start.astimezone(zone)
+    maximum = settings(db, tenant).recurrence_limit
+    if (
+        body.count > maximum
+        or (body.weekdays - set(range(7)))
+        or (body.frequency == "CUSTOM" and not body.weekdays)
+    ):
+        raise HTTPException(422, "Revisa los días y el máximo de ocurrencias del salón.")
+    if body.until and not first.date() <= body.until <= first.date() + timedelta(days=1096):
+        raise HTTPException(422, "Revisa la fecha final de la serie.")
+    custom = first
     for index in range(body.count):
-        if index in body.exclude:
-            continue
-        if body.frequency == "MONTHLY":
+        if body.frequency == "CUSTOM":
+            while custom.weekday() not in body.weekdays:
+                custom += timedelta(days=1)
+            local = custom
+            custom += timedelta(days=1)
+        elif body.frequency == "MONTHLY":
             year, month = divmod(first.year * 12 + first.month - 1 + index, 12)
             local = first.replace(
                 year=year, month=month + 1, day=min(first.day, monthrange(year, month + 1)[1])
             )
         else:
             local = first + timedelta(weeks=index * (2 if body.frequency == "BIWEEKLY" else 1))
+        if body.until and local.date() > body.until:
+            break
+        if index in body.exclude:
+            continue
         start = local.astimezone(UTC)
+        if start.astimezone(zone).replace(tzinfo=None) != local.replace(
+            tzinfo=None
+        ) or local.replace(fold=1).astimezone(UTC) != local.replace(fold=0).astimezone(UTC):
+            selection = s.Selection(
+                branch_id=branch.id, start=start, services=body.services, package_id=body.package_id
+            )
+            yield index, selection, None
+            continue
         if start < utcnow():
             raise HTTPException(422, "La serie incluye una fecha pasada.")
         selection = s.Selection(
@@ -303,7 +345,8 @@ def create_series(
         series = str(uuid4())
         booking = settings(db, ctx.id)
         identifiers = []
-        for _, selection, plan in plans:
+        for position, (_, selection, _) in enumerate(plans):
+            plan = exact_plan(db, ctx.id, branch, selection)
             row = persist_appointment(
                 db,
                 ctx.tenant,
@@ -318,12 +361,136 @@ def create_series(
                 booking=booking,
             )
             row.series_key = series
+            if position == 0:
+                log_event(
+                    db,
+                    row,
+                    user_id(ctx),
+                    request,
+                    "series_created",
+                    frequency=body.frequency,
+                    count=len(plans),
+                )
             identifiers.append(row.id)
         return {"series": series, "appointments": identifiers}
 
     return idempotent(
         db, ctx.id, user_id(ctx), "series", key, body.model_dump(mode="json"), execute
     )
+
+
+@router.get("/appointment-series")
+def series_list(
+    db: DB, branch_id: UUID, page: int = Query(1, ge=1), ctx=authorize("calendar.view_all")
+):
+    branch = get_branch(db, ctx, branch_id)
+    query = list_scope(db, ctx).where(
+        a.Appointment.branch_id == branch.id, a.Appointment.series_key.is_not(None)
+    )
+    keys = list(
+        db.scalars(
+            query.with_only_columns(a.Appointment.series_key)
+            .distinct()
+            .order_by(a.Appointment.series_key)
+            .offset((page - 1) * 25)
+            .limit(26)
+        )
+    )
+    groups = defaultdict(list)
+    for row in db.scalars(
+        query.where(a.Appointment.series_key.in_(keys[:25])).order_by(a.Appointment.start)
+    ):
+        groups[row.series_key].append(row)
+    result = []
+    for key, rows in groups.items():
+        event = db.scalar(
+            select(a.BookingEvent)
+            .where(
+                a.BookingEvent.appointment_id.in_([row.id for row in rows]),
+                a.BookingEvent.kind == "series_created",
+            )
+            .limit(1)
+        )
+        customer = db.get(m.Customer, rows[0].customer_id)
+        steps = appointment_steps(db, rows[0].id)
+        result.append(
+            {
+                "id": key,
+                "customer": customer.name,
+                "frequency": event.details["frequency"] if event else None,
+                "services": [step.snapshot["service_name"] for step in steps],
+                "specialists": list(
+                    dict.fromkeys(step.snapshot["specialist_name"] for step in steps)
+                ),
+                "states": dict(Counter(row.status for row in rows)),
+                "items": [
+                    {"id": row.id, "start": row.start, "version": row.version, "status": row.status}
+                    for row in rows
+                ],
+            }
+        )
+    return {"items": result, "has_more": len(keys) > 25}
+
+
+@router.post("/appointment-series/{identifier}/reschedule/{occurrence}")
+def shift_series(
+    identifier: UUID,
+    occurrence: UUID,
+    body: s.Reschedule,
+    db: DB,
+    request: Request,
+    ctx=authorize("appointments.reschedule"),
+):
+    require(db, ctx, "calendar.view_all")
+    anchor = get_appointment(db, ctx, occurrence)
+    if (
+        anchor.series_key != str(identifier)
+        or anchor.start <= utcnow()
+        or body.start <= utcnow()
+        or body.duration_minutes
+    ):
+        raise HTTPException(422, "Selecciona una ocurrencia futura y un nuevo horario.")
+    if anchor.version != body.version or anchor.status not in {
+        "CONFIRMED",
+        "PENDING_CONFIRMATION",
+        "PENDING_DEPOSIT",
+    }:
+        raise HTTPException(409, "La ocurrencia cambió o ya no es editable.")
+    rows = list(
+        db.scalars(
+            list_scope(db, ctx).where(
+                a.Appointment.series_key == str(identifier),
+                a.Appointment.branch_id == anchor.branch_id,
+                a.Appointment.start >= anchor.start,
+                a.Appointment.status.in_(["CONFIRMED", "PENDING_CONFIRMATION", "PENDING_DEPOSIT"]),
+            )
+        )
+    )
+    branch = get_branch(db, ctx, anchor.branch_id)
+    zone = ZoneInfo(branch.timezone)
+    delta = body.start.astimezone(zone).replace(tzinfo=None) - anchor.start.astimezone(
+        zone
+    ).replace(tzinfo=None)
+    release(db, a.Allocation.appointment_id.in_([row.id for row in rows]))
+    for row in rows:
+        target = row.start.astimezone(zone).replace(tzinfo=None) + delta
+        start = datetime.combine(target.date(), target.time(), zone)
+        if (
+            start.astimezone(UTC).astimezone(zone).replace(tzinfo=None) != target
+            or start.replace(fold=1).utcoffset() != start.utcoffset()
+        ):
+            raise HTTPException(409, "Una nueva fecha tiene una hora local ambigua o inexistente.")
+        reschedule(
+            db,
+            row,
+            branch,
+            body.model_copy(update={"start": start, "version": row.version}),
+            user_id(ctx),
+            request,
+        )
+        db.flush()
+    db.commit()
+    return {"changed": len(rows)}
 
 
 @router.post("/appointment-series/{identifier}/cancel")

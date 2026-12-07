@@ -15,7 +15,10 @@ import {
 } from "./closing";
 import { AssignmentMatrix, PackageSequence } from "./relationships";
 import { message, workspaceApi, type Me, type Page } from "@/lib/api";
-import { CustomerAppointments } from "@/features/appointments/operations";
+import {
+  BookingRules,
+  CustomerAppointments,
+} from "@/features/appointments/operations";
 import {
   ActionDialog,
   Badge,
@@ -1268,6 +1271,15 @@ function Policies({
   return (
     <section className="panel padded commercial-stack">
       <h2>Políticas del salón</h2>
+      {settings && (
+        <BookingRules
+          key={branch}
+          scope={scope}
+          branch={branch}
+          rules={settings}
+          changed={() => void booking.refetch()}
+        />
+      )}
       <Button
         onClick={() =>
           setAction({

@@ -61,8 +61,13 @@ class TenantContext:
 
 
 def identity(request: Request, db: DB) -> Identity:
+    return identity_for(
+        db, request.cookies.get("rb_access"), write=request.method not in {"GET", "HEAD", "OPTIONS"}
+    )
+
+
+def identity_for(db, raw, *, write=False):
     error = HTTPException(401, "Tu sesión ha expirado. Inicia sesión de nuevo.")
-    raw = request.cookies.get("rb_access")
     if not raw:
         raise error
     try:
@@ -70,7 +75,7 @@ def identity(request: Request, db: DB) -> Identity:
     except jwt.InvalidTokenError:
         raise error from None
     statement = select(UserSession).where(UserSession.id == claims["sid"])
-    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+    if write:
         statement = statement.with_for_update()
     session = db.scalar(statement)
     if (

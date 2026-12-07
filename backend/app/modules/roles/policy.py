@@ -85,15 +85,34 @@ OWN_AGENDA = {
     "tenant.appointments.complete",
     "tenant.appointments.history.view",
 }
+CASHIER = {
+    "tenant.pos.view",
+    "tenant.sales.view",
+    "tenant.sales.create",
+    "tenant.sales.checkout",
+    "tenant.sales.discount",
+    "tenant.cash_register.view",
+    "tenant.cash_register.open",
+    "tenant.cash_register.close",
+    "tenant.cash_register.count",
+    "tenant.receipts.view",
+    "tenant.receipts.print",
+    "tenant.customers.view",
+    "tenant.tips.manage",
+}
 TENANT_ROLES = {
     "OWNER": ("Propietario", TENANT),
     "ADMIN": ("Administrador", TENANT),
-    "BRANCH_MANAGER": ("Gerente de sucursal", DASHBOARD | DESK | {"tenant.audit.view"}),
+    "BRANCH_MANAGER": ("Gerente de sucursal", DASHBOARD | DESK | CASHIER | {"tenant.audit.view"}),
     "RECEPTIONIST": ("Recepcionista", DASHBOARD | DESK),
-    "SPECIALIST": ("Especialista", DASHBOARD | OWN_AGENDA),
-    "CASHIER": ("Cajero", DASHBOARD),
+    "SPECIALIST": ("Especialista", DASHBOARD | OWN_AGENDA | {"tenant.commissions.view_own"}),
+    "CASHIER": ("Cajero", DASHBOARD | CASHIER),
     "INVENTORY_MANAGER": ("Responsable de inventario", DASHBOARD),
-    "ACCOUNTANT": ("Contador", DASHBOARD),
+    "ACCOUNTANT": (
+        "Contador",
+        DASHBOARD
+        | {"tenant.finance.view", "tenant.financial_reports.view", "tenant.receivables.view"},
+    ),
     "CUSTOMER": ("Cliente", set()),
 }
 PLATFORM_ROLES = {

@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Literal
 from uuid import UUID
 
@@ -13,6 +14,7 @@ class Choice(Input):
     variant_code: Code | None = None
     addons: list[AddonChoice] = Field(default_factory=list, max_length=30)
     specialist_id: UUID | None = None
+    offset_minutes: int | None = Field(default=None, ge=0, le=720)
 
 
 class Selection(Input):
@@ -66,6 +68,7 @@ class Reschedule(Version):
     start: AwareDatetime
     specialist_id: UUID | None = None
     duration_minutes: int | None = Field(default=None, ge=1, le=720)
+    step_id: UUID | None = None
 
 
 class DepositInput(Version):
@@ -118,6 +121,8 @@ class WaitlistOffer(Input):
 
 
 class Recurrence(Create):
-    frequency: Literal["WEEKLY", "BIWEEKLY", "MONTHLY"]
-    count: int = Field(ge=2, le=24)
-    exclude: list[int] = Field(default_factory=list, max_length=23)
+    frequency: Literal["WEEKLY", "BIWEEKLY", "MONTHLY", "CUSTOM"]
+    count: int = Field(default=52, ge=2, le=52)
+    exclude: list[int] = Field(default_factory=list, max_length=51)
+    until: date | None = None
+    weekdays: set[int] = Field(default_factory=set, max_length=7)

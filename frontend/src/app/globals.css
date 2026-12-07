@@ -1505,6 +1505,26 @@ input[aria-invalid="true"] {
   border-inline-start: 3px solid var(--accent, #b784f5);
   overflow-wrap: anywhere;
 }
+.booking-card {
+  display: grid;
+  min-width: 0;
+  gap: 0.2rem;
+}
+.booking-card input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--primary);
+}
+.booking-timeline {
+  display: grid;
+  gap: 0.35rem;
+}
+.booking-timeline li {
+  padding: 0.35rem 0.55rem;
+  border-inline-start: 2px solid var(--primary);
+  background: var(--surface-alt);
+  overflow-wrap: anywhere;
+}
 .booking-time {
   border-style: dashed;
 }

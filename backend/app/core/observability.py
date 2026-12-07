@@ -3,7 +3,7 @@ import logging
 import sys
 from datetime import UTC, datetime
 
-APP_VERSION = "4.0"
+APP_VERSION = "5.0"
 logger = logging.getLogger("raizbeauty.operations")
 if not logger.handlers:
     logger.addHandler(logging.StreamHandler(sys.stdout))

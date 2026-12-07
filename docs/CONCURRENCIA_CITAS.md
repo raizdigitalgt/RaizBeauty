@@ -1,5 +1,7 @@
 # Concurrencia de citas
 
+La Fase 4.1 añade las ocupaciones provisionales de los pasos anteriores al resolver un solapamiento. La ampliación de un paso y el desplazamiento de una serie revalidan en la misma transacción que reemplaza sus ocupaciones. Las señales WebSocket se guardan en esa transacción y se consultan tras confirmar.
+
 SQLite usa WAL, claves foráneas, cinco segundos de espera y `BEGIN IMMEDIATE` para las escrituras. El servidor vuelve a consultar después de tomar el bloqueo. Las ocupaciones de un especialista se verifican en todo el tenant. Los recursos se verifican dentro de la sucursal.
 
 ~~~mermaid

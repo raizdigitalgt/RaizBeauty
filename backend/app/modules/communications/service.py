@@ -27,6 +27,15 @@ from app.modules.tenants.models import Tenant, TenantSettings
 from app.modules.users.models import User
 
 VARIABLES = {
+    "cliente",
+    "servicios",
+    "especialistas",
+    "fecha",
+    "hora",
+    "direccion",
+    "codigo",
+    "llegada",
+    "cancelacion",
     "negocio",
     "usuario",
     "plan",
@@ -45,6 +54,9 @@ TEMPLATES = {
     "appointment_requested": "Solicitud de cita pendiente",
     "appointment_deposit_required": "Anticipo requerido",
     "appointment_deposit_confirmed": "Anticipo recibido",
+    "appointment_deposit_rejected": "Anticipo rechazado",
+    "appointment_deposit_received": "Comprobante de anticipo registrado",
+    "appointment_series_confirmed": "Serie de citas registrada",
     "appointment_rescheduled": "Cita reprogramada",
     "appointment_cancelled": "Cita cancelada",
     "appointment_slot_offered": "Horario disponible",

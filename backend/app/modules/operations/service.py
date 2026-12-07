@@ -121,9 +121,13 @@ def page_rows(rows, page, serializer=view):
 
 
 def persist(db, context, request, row, action):
+    from app.modules.appointments.realtime import signal
+
     db.add(row)
     db.flush()
     audit(db, request, action, row.__tablename__, record=row.id, **context.audit_kwargs())
+    if isinstance(row, (m.Employee, m.Resource, m.Policy, m.Service)):
+        signal(db, context.id, getattr(row, "branch_id", None), "availability.changed")
     db.commit()
     return row
 

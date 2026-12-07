@@ -102,7 +102,7 @@ def validate(db, ctx, model, body, previous=None):
             if not item.data["specialist"]:
                 raise HTTPException(422, "Selecciona un especialista.")
     elif model is m.Policy:
-        if body.name == "booking" or body.name.startswith("branch:"):
+        if body.name in {"booking", "finance"} or body.name.startswith("branch:"):
             raise HTTPException(422, "Usa otro nombre para la plantilla.")
         validate_shifts(body.shifts)
 
@@ -177,7 +177,9 @@ def CRUD(path, model, schema, read, create, edit=None, *, tenant_wide=False):
         rows = query_rows(db, context, model)
         if path == "schedule-templates":
             rows = [
-                row for row in rows if row.name != "booking" and not row.name.startswith("branch:")
+                row
+                for row in rows
+                if row.name not in {"booking", "finance"} and not row.name.startswith("branch:")
             ]
         if branch_id:
             get_branch(db, context, branch_id)
@@ -238,7 +240,7 @@ def CRUD(path, model, schema, read, create, edit=None, *, tenant_wide=False):
         if path == "specialists" and not row.data["specialist"]:
             raise HTTPException(404, "Especialista no disponible.")
         if path == "schedule-templates" and (
-            row.name == "booking" or row.name.startswith("branch:")
+            row.name in {"booking", "finance"} or row.name.startswith("branch:")
         ):
             raise HTTPException(404, "Plantilla no disponible.")
         return access_view(db, context, row)
@@ -283,7 +285,7 @@ def CRUD(path, model, schema, read, create, edit=None, *, tenant_wide=False):
             all_branches(context)
         row = record(db, context.id, model, identifier, context)
         if path == "schedule-templates" and (
-            row.name == "booking" or row.name.startswith("branch:")
+            row.name in {"booking", "finance"} or row.name.startswith("branch:")
         ):
             raise HTTPException(404, "Plantilla no disponible.")
         if model is m.Service:
@@ -406,8 +408,11 @@ def duplicate(
 
 
 def archive_row(db, ctx, request, model, identifier):
+    from app.modules.appointments.guards import check_changed_record
+
     row = record(db, ctx.id, model, identifier, ctx)
     row.state = "ARCHIVED"
+    check_changed_record(db, row, {"state"})
     return view(persist(db, ctx, request, row, "operations.archived"))
 
 
@@ -566,7 +571,7 @@ def use_template(
     row = record(db, ctx.id, m.Employee, identifier, ctx)
     template = record(db, ctx.id, m.Policy, body.template_id, ctx, active=True)
     if (
-        template.name == "booking"
+        template.name in {"booking", "finance"}
         or template.name.startswith("branch:")
         or not template.data.get("shifts")
     ):
@@ -704,11 +709,32 @@ def booking_settings(db: DB, ctx=authorize("booking_settings.manage")):
 
 @router.patch("/booking-settings")
 def set_booking(body: dict, db: DB, request: Request, ctx=authorize("booking_settings.manage")):
+    from app.modules.communications.service import TEMPLATES, render
+
     all_branches(ctx)
     entry = policy(db, ctx.id, "booking") or m.Policy(tenant_id=ctx.id, name="booking", data={})
     values = parse(s.Booking, entry.data | body)
+    for code, (subject, content) in values.appointment_templates.items():
+        if (
+            not code.startswith("appointment_")
+            or code not in TEMPLATES
+            or not 1 <= len(subject) <= 160
+            or not 1 <= len(content) <= 4000
+        ):
+            raise HTTPException(422, "Revisa el tipo y tamaño de la plantilla.")
+        render(subject, {})
+        render(content, {})
     if values.default_branch:
         get_branch(db, ctx, values.default_branch)
+    pairs = set()
+    for pair in values.parallel_services:
+        get_branch(db, ctx, pair.branch_id)
+        key = (pair.branch_id, frozenset(pair.service_ids))
+        if len(key[1]) != 2 or key in pairs:
+            raise HTTPException(422, "Cada regla requiere dos servicios distintos y una sucursal.")
+        for identifier in pair.service_ids:
+            record(db, ctx.id, m.Service, identifier, ctx, active=True)
+        pairs.add(key)
     if values.minimum_hours > values.maximum_days * 24:
         raise HTTPException(422, "La anticipación mínima supera el plazo máximo.")
     if any(not 5 <= minutes <= 10080 for minutes in values.reminder_minutes) or (

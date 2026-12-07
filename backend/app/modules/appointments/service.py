@@ -6,7 +6,7 @@ from secrets import token_hex
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 
 from app.database.base import utcnow
 from app.modules.appointments import models as a
@@ -72,6 +72,11 @@ def idempotent(db, tenant, scope, operation, key, body, execute):
 
 
 def log_event(db, appointment, actor, request, kind, **details):
+    from app.modules.appointments.messages import appointment_message
+    from app.modules.appointments.realtime import signal
+
+    signal(db, appointment.tenant_id, appointment.branch_id, "appointment." + kind)
+    appointment_message(db, appointment, kind, details)
     if kind in {"rescheduled", "cancel", "expired", "no_show", "complete"}:
         db.execute(
             update(EmailOutbox)
@@ -159,11 +164,13 @@ def appointment_view(db, row, *, private=True, specialist=None):
         "version",
         "expires_at",
         "package_id",
+        "series_key",
     )
     output = {name: getattr(row, name) for name in fields}
     if not private or specialist:
         output.pop("origin")
         output.pop("package_id")
+        output.pop("series_key")
     if specialist:
         for name in ("price_minor", "deposit_required", "deposit_received"):
             output.pop(name)
@@ -264,6 +271,21 @@ def exact_plan(db, tenant, branch, selection, **options):
     return plan
 
 
+def check_customer_interval(db, tenant, customer, plan, *, except_id=None):
+    query = select(a.Appointment.id).where(
+        a.Appointment.tenant_id == tenant,
+        a.Appointment.customer_id == customer,
+        a.Appointment.start < plan["end"],
+        a.Appointment.end > plan["start"],
+        a.Appointment.status.not_in(["CANCELLED", "NO_SHOW"]),
+        or_(a.Appointment.expires_at.is_(None), a.Appointment.expires_at > utcnow()),
+    )
+    if except_id:
+        query = query.where(a.Appointment.id != except_id)
+    if db.scalar(query.limit(1)):
+        raise HTTPException(409, "El cliente ya tiene una cita durante este intervalo.")
+
+
 def persist_appointment(
     db,
     tenant,
@@ -279,6 +301,7 @@ def persist_appointment(
     notes="",
     booking=None,
 ):
+    check_customer_interval(db, tenant.id, customer.id, plan)
     deposit = plan["deposit_minor"]
     if booking and booking.deposit_required:
         if booking.deposit_mode == "FIXED":
@@ -377,6 +400,33 @@ def transition(db, row, action, body, actor, request):
             .filter_by(appointment_id=row.id, status="CONFIRMED")
             .values(status="REFUND_REQUIRED")
         )
+    handoff = {}
+    if action == "complete":
+        handoff = {
+            "currency": row.currency,
+            "customer_id": row.customer_id,
+            "branch_id": row.branch_id,
+            "items": [
+                {
+                    "step_id": step.id,
+                    "status": step.status,
+                    "specialist_id": step.performed_by,
+                    "price_minor": step.snapshot["price_minor"],
+                    "duration": step.snapshot["duration"],
+                    "variant_code": step.snapshot["variant_code"],
+                    "addons": step.snapshot["addons"],
+                }
+                for step in steps
+                if step.status == "COMPLETED"
+            ],
+            "excluded_step_ids": [step.id for step in steps if step.status == "CANCELLED"],
+            "deposits": [
+                {"id": deposit.id, "amount_minor": deposit.amount_minor}
+                for deposit in db.scalars(
+                    select(a.Deposit).filter_by(appointment_id=row.id, status="CONFIRMED")
+                )
+            ],
+        }
     log_event(
         db,
         row,
@@ -386,7 +436,19 @@ def transition(db, row, action, body, actor, request):
         before=previous,
         after=target,
         reason_recorded=bool(body.reason),
+        **handoff,
     )
+    if action == "complete":
+        from app.modules.commercial.service import enforce_operation
+        from app.modules.pos.service import from_appointment
+
+        try:
+            enforce_operation(db, row.tenant_id, "tenant.sales.create")
+        except HTTPException as error:
+            if error.status_code != 403:
+                raise
+        else:
+            from_appointment(db, row, actor)
 
 
 def reschedule(db, row, branch, body, actor, request, *, public=False):
@@ -394,14 +456,19 @@ def reschedule(db, row, branch, body, actor, request, *, public=False):
     if row.status not in MOVABLE or (row.expires_at and row.expires_at <= utcnow()):
         raise HTTPException(409, "La cita no se puede reprogramar.")
     old_steps = appointment_steps(db, row.id)
-    if body.duration_minutes is not None and len(old_steps) != 1:
-        raise HTTPException(422, "El ajuste de duración se aplica a citas de un servicio.")
+    if body.duration_minutes is not None:
+        target = next(
+            (index for index, step in enumerate(old_steps) if step.id == str(body.step_id)), None
+        )
+        if target is None and (len(old_steps) != 1 or body.step_id):
+            raise HTTPException(422, "Selecciona el servicio cuya duración quieres modificar.")
+        target = target or 0
     historical = [
         tuple(item.snapshot[key] for key in ("duration", "preparation", "cleanup"))
         for item in old_steps
     ]
     if body.duration_minutes is not None:
-        historical[0] = (body.duration_minutes, historical[0][1], historical[0][2])
+        historical[target] = (body.duration_minutes, *historical[target][1:])
     selection = Selection(
         branch_id=branch.id,
         start=body.start,
@@ -410,6 +477,7 @@ def reschedule(db, row, branch, body, actor, request, *, public=False):
             {
                 "service_id": item.service_id,
                 "variant_code": item.snapshot["variant_code"],
+                "offset_minutes": item.snapshot.get("offset_minutes"),
                 "specialist_id": body.specialist_id or item.specialist_id,
                 "addons": [
                     {"id": addon["id"], "quantity": addon["quantity"]}
@@ -430,6 +498,7 @@ def reschedule(db, row, branch, body, actor, request, *, public=False):
     )
     if [item.service_id for item in old_steps] != [item["service_id"] for item in plan["steps"]]:
         raise HTTPException(409, "La composición del paquete ha cambiado.")
+    check_customer_interval(db, row.tenant_id, row.customer_id, plan, except_id=row.id)
     before = {
         "start": row.start.isoformat(),
         "end": row.end.isoformat(),

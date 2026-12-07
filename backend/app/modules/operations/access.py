@@ -37,7 +37,37 @@ PERMISSIONS.update(
         "tenant.operational_catalogs.manage": "business_settings",
     }
 )
+POS_PERMISSIONS = {
+    "pos": ("pos", "view products.manage payment_methods.manage settings.manage"),
+    "sales": (
+        "pos",
+        "view create checkout discount discount.approve void refund export deposits.reconcile payments.confirm",
+    ),
+    "cash_register": (
+        "cash_register",
+        "view manage open close count movements.create transfer audit",
+    ),
+    "finance": ("advanced_finance", "view reports"),
+    "expenses": ("advanced_finance", "manage"),
+    "receivables": ("advanced_finance", "view manage collect"),
+    "commissions": ("commissions", "view_own view_all manage settle"),
+    "tips": ("pos", "manage settle"),
+    "receipts": ("receipts", "view print reprint"),
+    "financial_reports": ("basic_reports", "view"),
+}
+PERMISSIONS.update(
+    {
+        f"tenant.{area}.{action}": feature
+        for area, (feature, actions) in POS_PERMISSIONS.items()
+        for action in actions.split()
+    }
+)
+PERMISSIONS["tenant.financial_reports.consolidated"] = "consolidated_reports"
+PERMISSIONS["tenant.financial_reports.export_advanced"] = "advanced_reports"
 PERMISSIONS["tenant.appointment_reports.export_advanced"] = "advanced_reports"
+PERMISSIONS["tenant.appointment_reports.consolidated"] = "consolidated_reports"
+PERMISSIONS["tenant.appointments.communications.view"] = "appointments"
+PERMISSIONS["tenant.appointments.communications.resend"] = "appointments"
 BOOKING_PERMISSIONS = {
     "calendar": "view view_all view_own manage",
     "appointments": (

@@ -12,7 +12,7 @@ def attachment(data, media, name):
     )
 
 
-def pdf(lines, name):
+def pdf(lines, name, *, letter=False):
     chunks = [lines[i : i + 38] for i in range(0, len(lines), 38)] or [[]]
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -23,7 +23,7 @@ def pdf(lines, name):
     for chunk in chunks:
         page = len(objects) + 1
         pages.append(f"{page} 0 R")
-        stream = ["BT /F1 10 Tf 40 796 Td 18 TL"]
+        stream = ["BT /F1 10 Tf 40 750 Td 18 TL" if letter else "BT /F1 10 Tf 40 796 Td 18 TL"]
         for line in chunk:
             clean = (
                 str(line)
@@ -36,8 +36,9 @@ def pdf(lines, name):
             stream.append(f"({clean[:114]}) Tj T*")
         stream.append("ET")
         payload = "\n".join(stream).encode("cp1252", errors="replace")
+        bounds = "612 792" if letter else "595 842"
         objects += [
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {page + 1} 0 R >>".encode(),
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {bounds}] /Resources << /Font << /F1 3 0 R >> >> /Contents {page + 1} 0 R >>".encode(),
             f"<< /Length {len(payload)} >>\nstream\n".encode() + payload + b"\nendstream",
         ]
     objects[1] = f"<< /Type /Pages /Kids [{' '.join(pages)}] /Count {len(pages)} >>".encode()
