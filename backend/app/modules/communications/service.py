@@ -40,6 +40,15 @@ VARIABLES = {
 }
 MARKER = re.compile(r"\{\{([a-z_]+)\}\}")
 TEMPLATES = {
+    "appointment_reminder": "Recordatorio de cita",
+    "appointment_confirmed": "Confirmación de cita",
+    "appointment_requested": "Solicitud de cita pendiente",
+    "appointment_deposit_required": "Anticipo requerido",
+    "appointment_deposit_confirmed": "Anticipo recibido",
+    "appointment_rescheduled": "Cita reprogramada",
+    "appointment_cancelled": "Cita cancelada",
+    "appointment_slot_offered": "Horario disponible",
+    "appointment_completed": "Cita completada",
     "welcome": "Bienvenida a Raíz Beauty",
     "owner_invite": "Invitación de propietario",
     "staff_invite": "Invitación de empleado",

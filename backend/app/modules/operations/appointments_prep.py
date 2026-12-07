@@ -77,15 +77,24 @@ def has_capacity(resources, needs, start, end):
             capacity[identifier] = capacity.get(identifier, 0) - need["quantity"]
     if any(value < 0 for value in capacity.values()):
         return False
-    types = {}
-    for row in active:
-        kind = row.data["resource_type"].casefold()
-        types[kind] = types.get(kind, 0) + capacity[row.id]
-    for need in needs:
-        if need.get("resource_type"):
-            kind = need["resource_type"].casefold()
-            types[kind] = types.get(kind, 0) - need["quantity"]
-    return all(value >= 0 for value in types.values())
+    for need in sorted(needs, key=lambda item: not item.get("resource_type_id")):
+        if need.get("resource_type_id") or need.get("resource_type"):
+            remaining = need["quantity"]
+            for row in active:
+                if not matches_type(row, need):
+                    continue
+                taken = min(remaining, capacity[row.id])
+                capacity[row.id] -= taken
+                remaining -= taken
+            if remaining:
+                return False
+    return True
+
+
+def matches_type(row, need):
+    if need.get("resource_type_id"):
+        return row.data.get("resource_type_id") == need["resource_type_id"]
+    return row.data["resource_type"].casefold() == need["resource_type"].casefold()
 
 
 def resource_windows(resources, needs, opening):
@@ -110,22 +119,35 @@ def resource_windows(resources, needs, opening):
     return result
 
 
-def base_windows(db, ctx, worker, service, branch, day):
-    hours = branch_hours(db, ctx.id, branch.id)
-    opening = remove_intervals(
+def opening_windows(db, tenant, branch, day):
+    hours = branch_hours(db, tenant, branch.id)
+    return remove_intervals(
         weekly(hours["shifts"], day, branch.timezone), blockers(hours["closures"])
     )
+
+
+def worker_windows(worker, branch, day, opening):
     worker_hours = weekly(
         [item for item in worker.data["shifts"] if item["branch_id"] == branch.id],
         day,
         branch.timezone,
     )
-    available = remove_intervals(
+    return remove_intervals(
         intersects(opening, worker_hours),
         blockers(
             [item for item in worker.data["absences"] if item["branch_id"] in {None, branch.id}]
         ),
     )
+
+
+def station_windows(row, branch, day, opening):
+    schedule = weekly(row.data["shifts"], day, branch.timezone) if row.data["shifts"] else opening
+    return remove_intervals(intersects(opening, schedule), blockers(row.data["blocks"]))
+
+
+def base_windows(db, ctx, worker, service, branch, day):
+    opening = opening_windows(db, ctx.id, branch, day)
+    available = worker_windows(worker, branch, day, opening)
     needs = requirements(service, branch.id)
     resources = []
     if needs:
@@ -138,12 +160,7 @@ def base_windows(db, ctx, worker, service, branch, day):
                 or (compatible and service.id not in compatible)
             ):
                 continue
-            schedule = (
-                weekly(row.data["shifts"], day, branch.timezone) if row.data["shifts"] else opening
-            )
-            resources.append(
-                (row, remove_intervals(intersects(opening, schedule), blockers(row.data["blocks"])))
-            )
+            resources.append((row, station_windows(row, branch, day, opening)))
         return resource_windows(resources, needs, available)
     return union(available)
 

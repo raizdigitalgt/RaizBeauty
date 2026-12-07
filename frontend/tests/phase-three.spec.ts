@@ -263,11 +263,43 @@ test("el catálogo público oculta precios variables y el plan Básico conserva 
       });
       const portal = await request("/tenant/booking-settings", "PATCH", {
         public: true,
+        minimum_hours: 0,
+        manual_confirmation: false,
+      });
+      const branch = await request("/tenant/branches", "GET").then((result) =>
+        result.json(),
+      );
+      const location = branch.items[0].id;
+      const serviceRow = await service.clone().json();
+      const hours = Array.from({ length: 7 }, (_, weekday) => ({
+        weekday,
+        start: "09:00",
+        end: "18:00",
+      }));
+      const shifts = await request(
+        "/tenant/branches/" + location + "/business-hours",
+        "PUT",
+        { shifts: hours },
+      );
+      const staff = await request("/tenant/specialists", "POST", {
+        name: "Estilista de reservaciones",
+        code: "PUB4",
+        branches: [location],
+        public: true,
+        accepts_public: true,
+        assignments: [{ service_id: serviceRow.id }],
+        shifts: hours.map((shift) => ({ ...shift, branch_id: location })),
       });
       const gallery = await request("/tenant/galleries", "GET");
-      return [service.status, portal.status, gallery.status];
+      return [
+        service.status,
+        portal.status,
+        gallery.status,
+        shifts.status,
+        staff.status,
+      ];
     });
-    expect(results).toEqual([201, 200, 403]);
+    expect(results).toEqual([201, 200, 403, 200, 201]);
     await owner.goto("/reservar/salon-publico-pruebas");
     await expect(
       owner.getByRole("heading", { name: "Coloración variable" }),
@@ -277,8 +309,43 @@ test("el catálogo público oculta precios variables y el plan Básico conserva 
     ).toBeVisible();
     await expect(owner.getByText("199.97", { exact: false })).toHaveCount(0);
     await expect(
-      owner.getByText("Reservas en línea próximamente"),
+      owner.getByRole("heading", { name: "Reservar cita" }),
     ).toBeVisible();
+    const visitor = await browser.newContext({
+      baseURL,
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+    });
+    try {
+      const phone = await visitor.newPage();
+      await phone.goto("/reservar/salon-publico-pruebas");
+      await phone
+        .getByLabel("Servicio", { exact: true })
+        .selectOption({ label: "Coloración variable" });
+      const tomorrow = new Date(Date.now() + 86400000)
+        .toISOString()
+        .slice(0, 10);
+      await phone.getByLabel("Fecha", { exact: true }).fill(tomorrow);
+      await phone.getByRole("button", { name: "Consultar horarios" }).click();
+      await phone
+        .getByRole("button", { name: /09:00.*Sujeto a cotización/ })
+        .click();
+      await expect(phone.getByText(/Horario retenido/)).toBeVisible();
+      await phone
+        .getByLabel("Nombre", { exact: true })
+        .fill("Visitante agenda");
+      await phone.getByLabel("Teléfono", { exact: true }).fill("55555678");
+      await phone.getByLabel(/Acepto las políticas/).check();
+      await phone.getByRole("button", { name: "Enviar reservación" }).click();
+      await expect(
+        phone.getByRole("button", { name: "Copiar enlace de gestión" }),
+      ).toBeVisible();
+      await expect(phone).toHaveURL(/#gestion=[a-f0-9]{64}$/);
+      await phone.getByRole("button", { name: "Cancelar reservación" }).click();
+      await expect(phone.getByText(/Cancelada/)).toBeVisible();
+    } finally {
+      await visitor.close();
+    }
   } finally {
     await context.close();
   }

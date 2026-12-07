@@ -15,6 +15,7 @@ import {
 } from "./closing";
 import { AssignmentMatrix, PackageSequence } from "./relationships";
 import { message, workspaceApi, type Me, type Page } from "@/lib/api";
+import { CustomerAppointments } from "@/features/appointments/operations";
 import {
   ActionDialog,
   Badge,
@@ -274,6 +275,11 @@ function actionsFor(
               pick("branch_id", "Sucursal", "branches", true),
               pick("resource_id", "Recurso específico", "resources"),
               text("resource_type", "Tipo de recurso"),
+              pick(
+                "resource_type_id",
+                "Tipo de recurso de catálogo",
+                "resourceTypes",
+              ),
               number("quantity", "Unidades de capacidad", 1),
               checkbox("optional", "Opcional"),
             ],
@@ -819,12 +825,19 @@ function Customer({
           customer={row.id}
         />
       )}
-      {[
-        "Historial de servicios",
-        "Historial de citas",
-        "Historial de compras",
-        "Fidelización",
-      ].includes(tab) && <Empty title="Disponible en una fase posterior" />}
+      {["Historial de servicios", "Historial de citas"].includes(tab) &&
+        (can("appointments.view") ? (
+          <CustomerAppointments
+            scope={scope}
+            id={row.id}
+            servicesOnly={tab === "Historial de servicios"}
+          />
+        ) : (
+          <Empty title="Historial no disponible para tu cuenta" />
+        ))}
+      {["Historial de compras", "Fidelización"].includes(tab) && (
+        <Empty title="Disponible en una fase posterior" />
+      )}
     </Dialog>
   );
 }
@@ -1272,9 +1285,45 @@ function Policies({
                 "Permitir seleccionar especialista",
               ),
               checkbox("automatic_specialist", "Permitir selección automática"),
+              options(
+                "specialist_strategy",
+                "Orden de asignación automática",
+                {
+                  FIRST: "Primer horario compatible",
+                  LOWEST_LOAD: "Menor cantidad de citas",
+                  PRIORITY: "Prioridad del especialista",
+                },
+                "FIRST",
+              ),
               checkbox("multiple_services", "Permitir servicios múltiples"),
               checkbox("manual_confirmation", "Confirmación manual"),
               checkbox("deposit_required", "Requiere anticipo"),
+              options(
+                "deposit_mode",
+                "Cálculo de anticipo",
+                {
+                  SERVICE: "Por servicio",
+                  FIXED: "Monto fijo",
+                  PERCENT: "Porcentaje",
+                },
+                "SERVICE",
+              ),
+              number(
+                "deposit_amount",
+                "Monto en centavos o porcentaje en puntos básicos",
+                0,
+              ),
+              number(
+                "hold_minutes",
+                "Duración del bloqueo temporal en minutos",
+                5,
+              ),
+              checkbox("public_cancel", "Permitir cancelación desde el portal"),
+              checkbox(
+                "public_reschedule",
+                "Permitir reprogramación desde el portal",
+              ),
+              checkbox("require_email", "Exigir correo en la reservación"),
               number(
                 "confirmation_minutes",
                 "Plazo de confirmación en minutos",

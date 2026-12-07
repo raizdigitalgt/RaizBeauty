@@ -141,7 +141,7 @@ function decimalToMinor(value: string) {
   return Number(whole + fraction.padEnd(2, "0"));
 }
 
-function encodedFile(file: File) {
+export function encodedFile(file: File) {
   if (file.size > 2 * 1024 * 1024) throw new Error("El archivo supera 2 MB.");
   return new Promise<{ name: string; content: string }>((resolve, reject) => {
     const reader = new FileReader();

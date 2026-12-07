@@ -115,7 +115,7 @@ def test_transactional_signup_and_commercial_access(client):
     keys = {
         feature["code"]: feature for feature in get(client, "/tenant/subscription/features").json()
     }
-    assert keys["appointments"]["contracted"] and not keys["appointments"]["available"]
+    assert keys["appointments"]["contracted"] and keys["appointments"]["available"]
     assert keys["dashboard"]["available"]
     assert get(client, "/platform/plans").status_code == 403
     assert get(client, "/tenant/subscription/plans").status_code == 200

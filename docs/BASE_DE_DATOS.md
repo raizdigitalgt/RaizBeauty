@@ -1,5 +1,7 @@
 # Base de datos
 
+La revisión 0009 añade `appointments`, `appointment_services`, `appointment_allocations`, `appointment_events`, `appointment_deposits`, `reservation_holds`, `booking_idempotency`, `booking_rate_limits`, `public_booking_management_tokens` y `waitlist_entries`. Las ocupaciones identifican una cita o retención y un especialista o recurso. Los índices cubren alcance de agenda, conflictos por intervalo y vencimientos. Los precios usan unidades menores y los instantes se guardan en UTC.
+
 SQLite usa WAL, `busy_timeout=5000` y claves foráneas activas en cada conexión. Se inicia una transacción por operación y las escrituras se serializan con `BEGIN IMMEDIATE` para evitar decisiones contradictorias sobre sucursales y tokens. Las marcas de tiempo se guardan en UTC. Los UUID de registros usan cadenas normalizadas de 36 caracteres.
 
 ## Relaciones

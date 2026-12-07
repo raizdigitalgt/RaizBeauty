@@ -19,7 +19,7 @@ import {
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { appearanceTokens } from "@/lib/appearance";
 import { useAppearance } from "@/providers/appearance";
 import { toast } from "sonner";
@@ -47,6 +47,11 @@ import {
   operationalRoutes,
 } from "@/features/operations/module";
 import { OperationalDashboard } from "@/features/operations/dashboard";
+import { Agenda } from "@/features/appointments/agenda";
+import {
+  AppointmentReport,
+  Waitlist,
+} from "@/features/appointments/operations";
 
 type Area = "platform" | "tenant";
 const bases = { platform: "/superadmin", tenant: "/app" };
@@ -382,6 +387,9 @@ function Shell({ me, area }: { me: Me; area: Area }) {
               <>
                 <SalonDashboard key={scope} me={me} scope={scope} />
                 <OperationalDashboard scope={scope} me={me} />
+                {me.permissions.includes("tenant.appointment_reports.view") && (
+                  <AppointmentReport scope={scope} me={me} compact />
+                )}
               </>
             )
           ) : businessId ? (
@@ -398,6 +406,15 @@ function Shell({ me, area }: { me: Me; area: Area }) {
                   : "Información general"
               }
             />
+          ) : area === "tenant" &&
+            ["agenda", "citas", "mi-agenda"].includes(route) ? (
+            <Suspense fallback={<p role="status">Cargando agenda…</p>}>
+              <Agenda key={scope + route} scope={scope} me={me} route={route} />
+            </Suspense>
+          ) : area === "tenant" && route === "lista-espera" ? (
+            <Waitlist key={scope} scope={scope} me={me} />
+          ) : area === "tenant" && route === "reportes-citas" ? (
+            <AppointmentReport key={scope} scope={scope} me={me} />
           ) : area === "tenant" && operationalRoutes.has(route) ? (
             <OperationsModule
               key={scope + route}

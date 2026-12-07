@@ -76,6 +76,8 @@ En desarrollo, el buzón `backend/var/mail` sigue disponible para recuperación 
 
 ## Documentación
 
+La agenda se abre en `/app/agenda`. Actualiza a la migración 0009, ejecuta el seed para cargar los permisos y arranca el worker para procesar vencimientos y recordatorios. El demo añade citas a Bella Studio y Glamour Nails cuando sus horarios lo permiten. [Entrega de la Fase 4](docs/FASE_4_ENTREGA.md)
+
 - [Instalación local y Docker](docs/INSTALACION_LOCAL.md)
 - [Arquitectura](docs/ARQUITECTURA.md) y [modelo multitenant](docs/MODELO_MULTITENANT.md)
 - [Base de datos y relaciones](docs/BASE_DE_DATOS.md)

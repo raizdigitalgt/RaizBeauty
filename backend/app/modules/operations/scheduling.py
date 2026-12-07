@@ -202,6 +202,8 @@ def preview_change(body: ScheduleChange, db: DB, ctx=authorize("schedules.manage
 
 @router.post("/schedule-changes/apply")
 def apply_change(body: ScheduleApply, db: DB, request: Request, ctx=authorize("schedules.manage")):
+    from app.modules.appointments.guards import ensure_calendar_compatible
+
     rows, conflicts, fingerprint = schedule_plan(db, ctx, body)
     if conflicts or body.confirmation != fingerprint:
         raise HTTPException(
@@ -209,6 +211,7 @@ def apply_change(body: ScheduleApply, db: DB, request: Request, ctx=authorize("s
         )
     for employee, _before, after, _replaced in rows:
         employee.data = {**employee.data, "shifts": after}
+        ensure_calendar_compatible(db, ctx.id, employee=employee)
         audit(
             db,
             request,

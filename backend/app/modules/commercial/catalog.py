@@ -4,6 +4,9 @@ from app.modules.commercial.models import Feature, Plan, PlanVersion
 
 # The catalog describes commercial availability independently of the router.
 IMPLEMENTED = {
+    "appointments",
+    "basic_reports",
+    "advanced_reports",
     "customers",
     "services",
     "specialists",

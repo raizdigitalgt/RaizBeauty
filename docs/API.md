@@ -1,5 +1,24 @@
 # API REST
 
+## Agenda y reservaciones de la Fase 4
+
+Las rutas usan el prefijo `/api/v1`. El identificador de cliente y los filtros de citas se validan con el tenant y las sucursales de sesión.
+
+| Recurso | Operaciones |
+| --- | --- |
+| Agenda | `GET /tenant/calendar`, `/calendar/specialists`, `/calendar/resources`, `/calendar/my-agenda`, `/calendar/options/{kind}` |
+| Citas | `GET` y `POST /tenant/appointments`, `GET` y `PATCH /tenant/appointments/{id}`, `GET /tenant/appointments/{id}/history`, `GET /tenant/customers/{id}/appointments` |
+| Acciones de cita | `POST /tenant/appointments/{id}/{acción}` para confirmación, llegada, inicio, finalización, cancelación, ausencia y reprogramación. `POST /tenant/appointments/{id}/steps/{step_id}` para estados del servicio. |
+| Disponibilidad | `POST /tenant/availability/search`, `/availability/validate`, `/availability/packages` |
+| Anticipos | `GET` y `POST /tenant/appointments/{id}/deposits`, `POST /tenant/deposits/{id}/{confirm|reject}`, `GET /tenant/deposits/{id}/attachment` |
+| Lista de espera | `GET` y `POST /tenant/waitlist`, `PATCH /tenant/waitlist/{id}`, `POST /tenant/waitlist/{id}/{offer|convert|cancel}` |
+| Series | `POST /tenant/appointment-series/preview`, `POST /tenant/appointment-series`, `POST /tenant/appointment-series/{id}/cancel` |
+| Portal | `GET /public/businesses/{slug}/booking-options`, `POST /public/businesses/{slug}/{availability|holds|appointments}`, `DELETE /public/businesses/{slug}/holds/{id}` |
+| Gestión pública | `GET /public/appointments/manage`, `POST /public/appointments/{cancel|reschedule}` |
+| Reportes | `GET /tenant/reports/{appointments|occupancy|cancellations|resources}` |
+
+Creación, retención y series aceptan `Idempotency-Key`. Las operaciones de la retención exigen `X-Booking-Session`. La gestión pública exige `X-Booking-Token`. Las modificaciones de citas llevan su versión actual.
+
 Swagger local está en [localhost:8000/docs](http://localhost:8000/docs) y el esquema está en [localhost:8000/openapi.json](http://localhost:8000/openapi.json). Los ejemplos de escritura deben enviar `Origin: http://localhost:3000` y `X-Raiz-Request: 1`, además de las cookies en operaciones autenticadas. Los paneles hacen estas solicitudes desde el mismo origen a través del proxy de Next.js.
 
 Todas las rutas de la tabla están bajo `/api/v1`.

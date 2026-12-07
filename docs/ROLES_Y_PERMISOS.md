@@ -1,5 +1,7 @@
 # Roles y permisos
 
+Los permisos `tenant.calendar.*`, `tenant.appointments.*` y `tenant.waitlist.*` se vinculan al entitlement `appointments`. Los administradores y propietarios mantienen sus permisos de gestión. Recepción y gerencia de sucursal reciben permisos de operación dentro de sus sucursales, con revisión de anticipos reservada a roles autorizados. Especialistas consultan sus citas y actualizan sus pasos cuando su perfil laboral está vinculado a la membresía.
+
 | Ámbito | Rol | Permisos de la Fase 1 |
 | --- | --- | --- |
 | Plataforma | SUPER_ADMIN | Dashboard, alta y gestión de negocios, usuarios globales, catálogo de roles y auditoría. TOTP obligatorio en producción. |

@@ -1,3 +1,4 @@
+from app.modules.appointments import models as appointments  # noqa: F401
 from app.modules.audit import models as audit  # noqa: F401
 from app.modules.auth import models as auth  # noqa: F401
 from app.modules.automation import models as automation  # noqa: F401

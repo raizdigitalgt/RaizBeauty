@@ -1,5 +1,7 @@
 # Respaldos y restauración aislada
 
+La revisión 0009 incluye citas, servicios históricos, ocupaciones, eventos, anticipos, comprobantes privados y vencimientos. Una retención restaurada solo puede reservar capacidad antes de su vencimiento UTC original. Los backups restaurados incluyen la deduplicación persistida en su fecha de corte. Reconciliar entregas externas posteriores antes de activar el worker sobre una restauración.
+
 Define `BACKUP_DIR` fuera del repositorio y fuera de directorios publicados. Restringe el acceso al usuario del servicio. En Windows, aplica permisos del sistema de archivos al directorio. En **Superadmin → Respaldos** puedes crear, verificar y descargar un respaldo autorizado. La descarga solicita contraseña actual y, si está habilitado, un factor TOTP o código de recuperación.
 
 El servicio crea una copia consistente mediante la API de respaldo de SQLite. La base incorpora comprobantes y adjuntos privados. Los logotipos referenciados por URL conservan su referencia. El archivo cifrado incluye manifiesto, revisión Alembic, tamaño y SHA-256. La verificación valida el cifrado, el manifiesto y `integrity_check` y `foreign_key_check` de SQLite. Un respaldo global contiene varios tenants.

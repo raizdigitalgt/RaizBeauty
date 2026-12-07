@@ -208,8 +208,30 @@ export const tenantNav: Group[] = [
   {
     title: "Operaciones",
     items: [
-      { id: "agenda", label: "Agenda", icon: CalendarDays },
-      { id: "citas", label: "Citas", icon: CalendarRange },
+      {
+        id: "agenda",
+        label: "Agenda",
+        icon: CalendarDays,
+        permission: "tenant.calendar.view",
+      },
+      {
+        id: "citas",
+        label: "Citas",
+        icon: CalendarRange,
+        permission: "tenant.calendar.view_all",
+      },
+      {
+        id: "lista-espera",
+        label: "Lista de espera",
+        icon: CalendarRange,
+        permission: "tenant.waitlist.view",
+      },
+      {
+        id: "reportes-citas",
+        label: "Reportes de citas",
+        icon: CalendarDays,
+        permission: "tenant.appointment_reports.view",
+      },
       {
         id: "clientes",
         label: "Clientes",
@@ -246,6 +268,12 @@ export const tenantNav: Group[] = [
   {
     title: "Equipo",
     items: [
+      {
+        id: "mi-agenda",
+        label: "Mi agenda",
+        icon: CalendarDays,
+        permission: "tenant.calendar.view_own",
+      },
       {
         id: "empleados",
         label: "Empleados",

@@ -147,14 +147,15 @@ def validate_blocks(blocks):
 def validate_shifts(shifts, zones=None):
     for index, shift in enumerate(shifts):
         validate_dates(shift.valid_from, shift.valid_until)
-        if shift.start.tzinfo or shift.end.tzinfo or shift.start >= shift.end:
+        end = time.max if shift.end == time.min and shift.start != time.min else shift.end
+        if shift.start.tzinfo or shift.end.tzinfo or shift.start >= end:
             raise HTTPException(422, "Usa horas locales con un inicio anterior al fin.")
         previous = shift.start
         for pause in sorted(shift.breaks, key=lambda item: item.start.isoformat()):
             if (
                 pause.start.tzinfo
                 or pause.end.tzinfo
-                or not previous <= pause.start < pause.end <= shift.end
+                or not previous <= pause.start < pause.end <= end
             ):
                 raise HTTPException(
                     422, "Los descansos deben estar dentro del turno y sin superposición."
@@ -189,7 +190,7 @@ def validate_shifts(shifts, zones=None):
                                     409, "Hay turnos simultáneos en distintas sucursales."
                                 )
             elif shift.weekday == other.weekday and max(shift.start, other.start) < min(
-                shift.end, other.end
+                end, time.max if other.end == time.min and other.start != time.min else other.end
             ):
                 raise HTTPException(409, "Los turnos se superponen.")
 
@@ -223,10 +224,27 @@ def validate_service(db, ctx, body):
             raise HTTPException(422, "La duración de sucursal debe ser positiva.")
         distinct(offer.resource_ids)
         for need in offer.requirements:
-            if bool(need.resource_id) == bool(need.resource_type):
+            if bool(need.resource_id) == bool(need.resource_type_id or need.resource_type):
                 raise HTTPException(
                     422, "Selecciona un recurso o un tipo de recurso por requisito."
                 )
+            if need.resource_type_id:
+                kind = record(db, ctx.id, m.Reference, need.resource_type_id)
+                if kind.kind != "resource-types":
+                    raise HTTPException(422, "Selecciona un tipo de recurso.")
+            elif need.resource_type:
+                normalized = " ".join(need.resource_type.split()).casefold()
+                kind = db.scalar(
+                    select(m.Reference).filter_by(
+                        tenant_id=ctx.id,
+                        kind="resource-types",
+                        name_key=normalized,
+                    )
+                )
+                if kind:
+                    from uuid import UUID
+
+                    need.resource_type_id = UUID(kind.id)
         for reference in [
             *offer.resource_ids,
             *(need.resource_id for need in offer.requirements if need.resource_id),
@@ -349,11 +367,11 @@ def estimate(db, tenant_id, service, branch, body, assignment=None):
 
 def local_interval(day, start, end, timezone):
     zone = ZoneInfo(timezone)
+    start = start if isinstance(start, time) else time.fromisoformat(start)
+    end = end if isinstance(end, time) else time.fromisoformat(end)
 
-    def instant(value):
-        local = datetime.combine(
-            day, value if isinstance(value, time) else time.fromisoformat(value), zone
-        )
+    def instant(day, value):
+        local = datetime.combine(day, value, zone)
         result = local.astimezone(UTC)
         if result.astimezone(zone).replace(tzinfo=None) != local.replace(tzinfo=None):
             raise HTTPException(
@@ -364,7 +382,8 @@ def local_interval(day, start, end, timezone):
             raise HTTPException(422, "La hora local es ambigua ese día. Selecciona otra hora.")
         return result
 
-    return instant(start), instant(end)
+    final_day = day + timedelta(days=1) if end == time.min and start != time.min else day
+    return instant(day, start), instant(final_day, end)
 
 
 def intersects(left, right):

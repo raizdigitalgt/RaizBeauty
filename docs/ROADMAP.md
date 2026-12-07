@@ -17,3 +17,5 @@ Para la Fase 3, aplica los permisos y entitlements existentes al catálogo opera
 
 La Fase 3 conecta el catálogo, el equipo, los expedientes del cliente, los horarios y los recursos. El portal permite explorar el catálogo publicado y el motor devuelve intervalos preliminares. [Entrega de la Fase 3](FASE_3_ENTREGA.md)
 La Fase 3.1 incorpora edición de plantillas, copia transaccional de horarios, catálogos operativos y cálculo preliminar de capacidad. [Informe y contrato de agenda](FASE_3_1_ENTREGA.md)
+
+La Fase 4 incorpora agenda, transacciones de citas, retenciones públicas, anticipos, lista de espera y eventos persistentes. [Entrega de la Fase 4](FASE_4_ENTREGA.md)

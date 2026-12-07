@@ -225,9 +225,12 @@ def main():
     with Session(engine().execution_options(write=True)) as db, db.begin():
         catalog(db)
         if args.command == "demo":
+            from app.modules.appointments.demo import seed_demo_appointments
+
             demo(db, password)
             seed_demo_commercial(db)
             seed_demo_operations(db)
+            seed_demo_appointments(db)
             accounts = demo_accounts(db)
         if args.command == "create-superadmin":
             create_superadmin(db, email, username, name, password)

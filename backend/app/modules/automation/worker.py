@@ -12,6 +12,7 @@ from app.core.observability import operation_log
 from app.database import models  # noqa: F401
 from app.database.base import utcnow
 from app.database.connection import engine
+from app.modules.appointments.automation import booking_tick
 from app.modules.audit.service import audit
 from app.modules.automation.models import JobExecution, ScheduledJob
 from app.modules.backups.models import BackupRecord
@@ -43,6 +44,8 @@ from app.modules.users.models import User
 def provision(db):
     if not db.scalar(select(ScheduledJob.id).where(ScheduledJob.key == "subscriptions")):
         db.add(ScheduledJob(key="subscriptions", due_at=utcnow(), enabled=True))
+    if not db.scalar(select(ScheduledJob.id).where(ScheduledJob.key == "appointments")):
+        db.add(ScheduledJob(key="appointments", due_at=utcnow(), enabled=True))
 
 
 def dedup(db, job, key):
@@ -182,7 +185,10 @@ def process_jobs(*, force=False):
 
 
 def run_job(db, job, now):
-    if job.key == "subscriptions":
+    if job.key == "appointments":
+        booking_tick(db, job, now, dedup)
+        job.due_at = now + timedelta(minutes=1)
+    elif job.key == "subscriptions":
         commercial_tick(db, job, now)
         job.due_at = now + timedelta(minutes=5)
     elif job.key == "backup":

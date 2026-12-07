@@ -39,6 +39,7 @@ class Variant(Item):
 
 
 class ResourceNeed(Input):
+    resource_type_id: UUID | None = None
     resource_id: UUID | None = None
     resource_type: Name | None = None
     quantity: int = Field(default=1, ge=1, le=100)
@@ -153,6 +154,7 @@ class Absence(Block):
 
 
 class EmployeeInput(Item):
+    booking_priority: int = Field(default=0, ge=0, le=1000)
     job_id: UUID | None = None
     employee_type_id: UUID | None = None
     specialty_ids: list[UUID] = Field(default_factory=list, max_length=30)
@@ -238,6 +240,14 @@ class Merge(Input):
 
 
 class Booking(Input):
+    specialist_strategy: Literal["FIRST", "LOWEST_LOAD", "PRIORITY"] = "FIRST"
+    reminder_minutes: list[int] = Field(default_factory=lambda: [1440, 120], max_length=5)
+    hold_minutes: int = Field(default=5, ge=1, le=15)
+    public_cancel: bool = True
+    public_reschedule: bool = True
+    require_email: bool = False
+    deposit_mode: Literal["SERVICE", "FIXED", "PERCENT"] = "SERVICE"
+    deposit_amount: int = Field(default=0, ge=0, le=100_000_000)
     description: Text = ""
     public: bool = False
     minimum_hours: int = Field(default=2, ge=0, le=720)

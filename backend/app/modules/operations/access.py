@@ -37,3 +37,23 @@ PERMISSIONS.update(
         "tenant.operational_catalogs.manage": "business_settings",
     }
 )
+PERMISSIONS["tenant.appointment_reports.export_advanced"] = "advanced_reports"
+BOOKING_PERMISSIONS = {
+    "calendar": "view view_all view_own manage",
+    "appointments": (
+        "view create update confirm reschedule cancel check_in start complete no_show "
+        "history.view export deposits.view deposits.create deposits.confirm deposits.reject"
+    ),
+    "waitlist": "view manage",
+    "appointment_notifications": "manage",
+    "appointment_reports": "view",
+}
+PERMISSIONS.update(
+    {
+        f"tenant.{area}.{action}": "basic_reports"
+        if area == "appointment_reports"
+        else "appointments"
+        for area, actions in BOOKING_PERMISSIONS.items()
+        for action in actions.split()
+    }
+)

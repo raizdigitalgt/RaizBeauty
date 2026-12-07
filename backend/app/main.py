@@ -15,6 +15,9 @@ from app.core.config import ROOT, settings
 from app.core.observability import APP_VERSION, operation_log
 from app.database import models  # noqa: F401
 from app.dependencies.access import DB
+from app.modules.appointments import extended as booking_extended  # noqa: F401
+from app.modules.appointments import public as booking_public
+from app.modules.appointments import router as appointments
 from app.modules.auth import account
 from app.modules.auth import router as auth
 from app.modules.backups import router as backups
@@ -59,7 +62,14 @@ def create_app():
         allow_origins=[config.app_origin],
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
-        allow_headers=["Content-Type", "X-Raiz-Request", "X-Raiz-Workspace"],
+        allow_headers=[
+            "Content-Type",
+            "X-Raiz-Request",
+            "X-Raiz-Workspace",
+            "Idempotency-Key",
+            "X-Booking-Session",
+            "X-Booking-Token",
+        ],
         expose_headers=["X-Request-ID"],
     )
 
@@ -163,6 +173,8 @@ def create_app():
         platform_settings.public,
         operations,
         operation_public.public,
+        appointments.router,
+        booking_public.router,
     ):
         application.include_router(router, prefix="/api/v1")
     return application

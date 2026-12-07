@@ -71,12 +71,26 @@ TENANT = {
 }
 TENANT.update(PERMISSIONS)
 DASHBOARD = {"tenant.dashboard.view", "tenant.branches.view", "tenant.notifications.view"}
+DESK = {
+    permission
+    for permission in PERMISSIONS
+    if permission.split(".")[1] in {"calendar", "appointments", "waitlist"}
+    and ".deposits." not in permission
+    and not permission.endswith(".export")
+} | {"tenant.customers.view", "tenant.customers.create", "tenant.services.view"}
+OWN_AGENDA = {
+    "tenant.calendar.view_own",
+    "tenant.appointments.view",
+    "tenant.appointments.start",
+    "tenant.appointments.complete",
+    "tenant.appointments.history.view",
+}
 TENANT_ROLES = {
     "OWNER": ("Propietario", TENANT),
     "ADMIN": ("Administrador", TENANT),
-    "BRANCH_MANAGER": ("Gerente de sucursal", DASHBOARD | {"tenant.audit.view"}),
-    "RECEPTIONIST": ("Recepcionista", DASHBOARD),
-    "SPECIALIST": ("Especialista", DASHBOARD),
+    "BRANCH_MANAGER": ("Gerente de sucursal", DASHBOARD | DESK | {"tenant.audit.view"}),
+    "RECEPTIONIST": ("Recepcionista", DASHBOARD | DESK),
+    "SPECIALIST": ("Especialista", DASHBOARD | OWN_AGENDA),
     "CASHIER": ("Cajero", DASHBOARD),
     "INVENTORY_MANAGER": ("Responsable de inventario", DASHBOARD),
     "ACCOUNTANT": ("Contador", DASHBOARD),

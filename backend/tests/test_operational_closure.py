@@ -360,7 +360,7 @@ def test_backup_carries_catalogs_images_and_storage_usage(client, monkeypatch, t
         manifest = restore_isolated(
             db.get(BackupRecord, response.json()["id"]), tmp_path / "restored"
         )
-    assert manifest["revision"] == "0008"
+    assert manifest["revision"] == "0009"
     copy = create_engine(
         "sqlite:///" + (Path(tmp_path) / "restored" / "restored.sqlite3").as_posix()
     )

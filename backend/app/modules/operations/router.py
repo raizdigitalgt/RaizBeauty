@@ -126,11 +126,15 @@ def parse(schema, data):
 
 
 def update_fields(db, ctx, request, row, schema, changes):
+    from app.modules.appointments.guards import check_changed_record
+
     data = {key: value for key, value in view(row).items() if key in schema.model_fields}
     data.update(changes)
     body = parse(schema, data)
     validate(db, ctx, type(row), body, row.data)
-    return view(persist(db, ctx, request, set_fields(row, body), "operations.updated"))
+    set_fields(row, body)
+    check_changed_record(db, row, changes.keys())
+    return view(persist(db, ctx, request, row, "operations.updated"))
 
 
 def service_permissions(db, ctx, fields, old=None):
@@ -707,6 +711,12 @@ def set_booking(body: dict, db: DB, request: Request, ctx=authorize("booking_set
         get_branch(db, ctx, values.default_branch)
     if values.minimum_hours > values.maximum_days * 24:
         raise HTTPException(422, "La anticipación mínima supera el plazo máximo.")
+    if any(not 5 <= minutes <= 10080 for minutes in values.reminder_minutes) or (
+        values.deposit_mode == "PERCENT" and values.deposit_amount > 10000
+    ):
+        raise HTTPException(
+            422, "Revisa los intervalos de recordatorio y el porcentaje de anticipo."
+        )
     entry.data = values.model_dump(mode="json")
     return persist(db, ctx, request, entry, "operations.booking_updated").data
 
@@ -725,12 +735,15 @@ def set_hours(
     request: Request,
     ctx=authorize("branch_hours.manage"),
 ):
+    from app.modules.appointments.guards import ensure_calendar_compatible
+
     branch = get_branch(db, ctx, identifier)
     validate_shifts(body.shifts)
     validate_blocks(body.closures)
     name = "branch:" + branch.id
     entry = policy(db, ctx.id, name) or m.Policy(tenant_id=ctx.id, name=name)
     entry.data = body.model_dump(mode="json")
+    ensure_calendar_compatible(db, ctx.id, branch=branch, hours=entry.data)
     return persist(db, ctx, request, entry, "operations.branch_hours_updated").data
 
 

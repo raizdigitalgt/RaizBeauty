@@ -1,9 +1,12 @@
-import { CalendarDays } from "lucide-react";
 import Image from "next/image";
 import { notFound } from "next/navigation";
-import { Brand, Empty } from "@/components/common";
+import { Brand } from "@/components/common";
 import { appearanceTokens, type Appearance } from "@/lib/appearance";
 import { PublicCatalog } from "@/features/operations/public-catalog";
+import {
+  PublicBooking,
+  type PublicOptions,
+} from "@/features/appointments/public-booking";
 
 export default async function Page({
   params,
@@ -12,13 +15,24 @@ export default async function Page({
 }) {
   const { slug } = await params;
   const endpoint = process.env.API_BASE_URL ?? "http://127.0.0.1:8000";
-  const [result, appearance] = await Promise.all([
+  const [result, appearance, options] = await Promise.all([
     fetch(endpoint + "/api/v1/public/businesses/" + encodeURIComponent(slug), {
       cache: "no-store",
     }),
     fetch(endpoint + "/api/v1/public/appearance", { cache: "no-store" })
       .then((response) =>
         response.ok ? (response.json() as Promise<Appearance>) : undefined,
+      )
+      .catch(() => undefined),
+    fetch(
+      endpoint +
+        "/api/v1/public/businesses/" +
+        encodeURIComponent(slug) +
+        "/booking-options",
+      { cache: "no-store" },
+    )
+      .then((response) =>
+        response.ok ? (response.json() as Promise<PublicOptions>) : undefined,
       )
       .catch(() => undefined),
   ]);
@@ -61,11 +75,8 @@ export default async function Page({
             .filter(Boolean)
             .join(" · ")}
         </address>
-        <Empty
-          title="Reservas en línea próximamente"
-          icon={<CalendarDays size={20} />}
-        />
       </section>
+      {options && <PublicBooking slug={slug} options={options} />}
       <PublicCatalog endpoint={endpoint} slug={slug} />
     </main>
   );
