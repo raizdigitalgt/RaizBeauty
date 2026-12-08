@@ -48,6 +48,11 @@ def validate(db, ctx, model, body, previous=None):
         validate_service(db, ctx, body)
     elif model is m.Employee:
         validate_employee(db, ctx, body)
+    elif model is m.Addon:
+        distinct(body.branches)
+        distinct(body.variant_codes)
+        for branch in body.branches:
+            get_branch(db, ctx, branch)
     elif model is m.Category and body.image_id:
         validate_media(db, ctx.id, body.image_id)
     elif model is m.Package:

@@ -1,5 +1,9 @@
 # Respaldos y restauración aislada
 
+En revisión 0013, verifica las tablas de autorizaciones, ajustes y adjuntos financieros en la copia restaurada. Ejecuta el diagnóstico de solo lectura y `PRAGMA foreign_key_check`. [Conciliación financiera](CONCILIACION_FINANCIERA.md)
+
+La revisión 0012 incluye el libro de caja, catálogo comercial, cuentas, pagos, comprobantes, conciliaciones, devoluciones y liquidaciones. Sus archivos privados se incluyen en la base restaurada. Antes de volver a operar con una copia, concilia cobros y devoluciones registrados por el salón después del punto de restauración.
+
 Las revisiones 0010 y 0011 añaden señales y comunicaciones de agenda. La copia incluye sus secuencias, estados y vencimientos. Mantén detenido el worker sobre una copia restaurada hasta conciliar los mensajes con el proveedor, en especial los que se encontraban arrendados durante el respaldo.
 
 La revisión 0009 incluye citas, servicios históricos, ocupaciones, eventos, anticipos, comprobantes privados y vencimientos. Una retención restaurada solo puede reservar capacidad antes de su vencimiento UTC original. Los backups restaurados incluyen la deduplicación persistida en su fecha de corte. Reconciliar entregas externas posteriores antes de activar el worker sobre una restauración.

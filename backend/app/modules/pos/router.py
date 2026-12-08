@@ -14,12 +14,20 @@ from app.modules.operations.router import policy
 from app.modules.operations.service import all_branches, authorize, get_branch, offer_for, require
 from app.modules.pos import models as m
 from app.modules.pos import schemas as s
-from app.modules.pos.checkout import apply_deposit, checkout, finish, refund, version
+from app.modules.pos.checkout import (
+    apply_deposit,
+    checkout,
+    finish,
+    payment_receipt,
+    refund,
+    version,
+)
 from app.modules.pos.service import (
     METHODS,
     OPEN,
     balance,
     cart,
+    deposit_allocated,
     event,
     fail,
     financial_policy,
@@ -27,6 +35,8 @@ from app.modules.pos.service import (
     from_appointment,
     method,
     number,
+    recognized_deposit,
+    remaining_deposit,
     scoped,
     view_sale,
 )
@@ -39,6 +49,15 @@ Key = Annotated[str, Header(alias="Idempotency-Key", min_length=12, max_length=1
 
 def execute(db, ctx, operation, key, body, action, identifier=None):
     content = body.model_dump(mode="json") if body else {}
+    if isinstance(body, s.ApplyDeposit) and body.amount_minor is None:
+        content.pop("amount_minor")
+    if isinstance(body, s.Create):
+        for line in [
+            *content["lines"],
+            *(line for pack in content["packages"] for line in pack["selections"]),
+        ]:
+            if line["line_id"] is None:
+                line.pop("line_id")
     return idempotent(
         db,
         ctx.id,
@@ -92,6 +111,95 @@ def catalog(
     return {
         "items": results[(page - 1) * 30 : page * 30],
         "has_more": len(results) > page * 30,
+        "currency": ctx.tenant.currency,
+    }
+
+
+@router.get("/pos/configuration")
+def configuration(db: DB, branch_id: UUID, ctx=authorize("pos.view")):
+    from zoneinfo import ZoneInfo
+
+    from app.modules.operations.appointments_prep import assignment_for
+    from app.modules.operations.service import estimate
+
+    branch = get_branch(db, ctx, branch_id)
+    day = utcnow().astimezone(ZoneInfo(branch.timezone)).date()
+    staff = list(db.scalars(ctx.query(o.Employee).filter_by(state="ACTIVE")))
+    addons = {row.id: row for row in db.scalars(ctx.query(o.Addon).filter_by(state="ACTIVE"))}
+    services = []
+    for row in db.scalars(ctx.query(o.Service).filter_by(state="ACTIVE").order_by(o.Service.name)):
+        if offer_for(row, branch.id) is None:
+            continue
+        options = [{"code": None, "name": "Servicio base"}] + [
+            {"code": item["code"], "name": item["name"]}
+            for item in row.data["variants"]
+            if item["state"] == "ACTIVE"
+        ]
+        for item in options:
+            selection = s.Line(service_id=row.id, variant_code=item["code"])
+            item.update(estimate(db, ctx.id, row, branch.id, selection))
+            item["specialists"] = [
+                {
+                    "id": employee.id,
+                    "name": employee.name,
+                    **estimate(db, ctx.id, row, branch.id, selection, assignment),
+                }
+                for employee in staff
+                if (assignment := assignment_for(employee, row, branch.id, item["code"], day))
+                is not None
+            ]
+        services.append(
+            {
+                "id": row.id,
+                "name": row.name,
+                "variants": options,
+                "addons": [
+                    {
+                        "id": addon.id,
+                        "name": addon.name,
+                        "state": addon.state,
+                        "variant_codes": addon.data.get("variant_codes", []),
+                        **{
+                            key: addon.data[key]
+                            for key in ("price_minor", "duration", "max_quantity")
+                        },
+                    }
+                    for identifier in row.data["addon_ids"]
+                    if (addon := addons.get(identifier))
+                    and (not addon.data.get("branches") or branch.id in addon.data["branches"])
+                ],
+            }
+        )
+    available = {row["id"] for row in services}
+    packages = [
+        {
+            "id": row.id,
+            "name": row.name,
+            "price_minor": row.data["price_minor"],
+            "items": row.data["items"],
+        }
+        for row in db.scalars(
+            ctx.query(o.Package).filter_by(state="ACTIVE").order_by(o.Package.name)
+        )
+        if (not row.data["branches"] or branch.id in row.data["branches"])
+        and all(item["service_id"] in available for item in row.data["items"])
+    ]
+    return {"services": services, "packages": packages, "currency": ctx.tenant.currency}
+
+
+@router.post("/pos/quote")
+def quote(body: s.Create, db: DB, ctx=authorize("pos.view")):
+    from app.modules.pos.service import line_values, package_lines
+
+    branch = get_branch(db, ctx, body.branch_id)
+    lines = [line_values(db, ctx, branch, item) for item in body.lines]
+    for package in body.packages:
+        lines.extend(package_lines(db, ctx, branch, package))
+    return {
+        "total_minor": sum(line.total_minor for line in lines),
+        "total_minutes": sum(
+            line.snapshot.get("total_minutes", 0) * line.quantity for line in lines
+        ),
         "currency": ctx.tenant.currency,
     }
 
@@ -262,29 +370,52 @@ def detail(identifier: UUID, db: DB, ctx=authorize("sales.view")):
     row = find(db, ctx, m.Sale, identifier)
     result = view_sale(db, row, detail=True)
     result["available_deposits"] = []
+    result["deposit_applications"] = list(
+        db.scalars(
+            select(m.DepositApplication)
+            .filter_by(sale_id=row.id)
+            .order_by(m.DepositApplication.created_at, m.DepositApplication.id)
+        )
+    )
+    result["refunds"] = [
+        {
+            "id": refund.id,
+            "amount_minor": refund.amount_minor,
+            "method": refund.method,
+            "has_attachment": proof is not None,
+            "funds": refund.snapshot.get("funds"),
+        }
+        for refund, proof in db.execute(
+            select(m.Refund, m.FinancialAttachment)
+            .outerjoin(
+                m.FinancialAttachment,
+                (m.FinancialAttachment.source_id == m.Refund.id)
+                & (m.FinancialAttachment.kind == "REFUND")
+                & (m.FinancialAttachment.tenant_id == ctx.id),
+            )
+            .where(m.Refund.sale_id == row.id)
+            .order_by(m.Refund.created_at)
+        )
+    ]
     if row.appointment_id:
         deposits = db.scalars(
-            select(a.Deposit)
-            .filter_by(appointment_id=row.appointment_id, tenant_id=ctx.id, status="CONFIRMED")
-            .where(
-                ~select(m.DepositApplication.id)
-                .where(m.DepositApplication.deposit_id == a.Deposit.id)
-                .exists()
+            select(a.Deposit).filter_by(
+                appointment_id=row.appointment_id, tenant_id=ctx.id, status="CONFIRMED"
             )
         )
         result["available_deposits"] = [
             {
                 "id": item.id,
-                "amount_minor": item.amount_minor,
-                "recognized": bool(
-                    db.scalar(
-                        select(m.DepositRecognition.id).filter_by(
-                            deposit_id=item.id, tenant_id=ctx.id
-                        )
-                    )
+                "amount_minor": available,
+                "original_minor": item.amount_minor,
+                "method": item.method,
+                "recognition_id": db.scalar(
+                    select(m.DepositRecognition.id).filter_by(deposit_id=item.id, tenant_id=ctx.id)
                 ),
+                "recognized": recognized_deposit(db, item) > deposit_allocated(db, item),
             }
             for item in deposits
+            if (available := remaining_deposit(db, item)) > 0
         ]
     return result
 
@@ -319,12 +450,33 @@ def payment_attachment(
     return download_file(db, ctx.id, required(item.file_id))
 
 
+@router.get("/sales/{identifier}/refunds/{refund_id}/attachment")
+def refund_attachment(identifier: UUID, refund_id: UUID, db: DB, ctx=authorize("sales.view")):
+    from app.shared.files import download_file
+
+    row = find(db, ctx, m.Sale, identifier)
+    item = required(db.scalar(select(m.Refund).filter_by(id=str(refund_id), sale_id=row.id)))
+    proof = required(
+        db.scalar(ctx.query(m.FinancialAttachment).filter_by(kind="REFUND", source_id=item.id))
+    )
+    return download_file(db, ctx.id, proof.file_id)
+
+
 @router.patch("/sales/{identifier}")
 def update(identifier: UUID, body: s.Edit, db: DB, request: Request, ctx=authorize("sales.create")):
+    from app.modules.pos.approvals import consume
+
     row = find(db, ctx, m.Sale, identifier)
     version(row, body.version)
     before = row.total_minor
-    cart(db, ctx, row, get_branch(db, ctx, row.branch_id), body)
+    before_lines = view_sale(db, row, detail=True)["lines"]
+    approval = consume(db, ctx, row, "DISCOUNT", body)
+    cart(db, ctx, row, get_branch(db, ctx, row.branch_id), body, approved=approval is not None)
+    if approval and (
+        approval.description["amount_minor"] != row.discount_minor
+        or approval.description["net_minor"] != row.total_minor
+    ):
+        fail("Los precios cambiaron desde la autorización.")
     row.version += 1
     event(
         db,
@@ -335,6 +487,8 @@ def update(identifier: UUID, body: s.Edit, db: DB, request: Request, ctx=authori
         before_minor=before,
         after_minor=row.total_minor,
         discount_minor=row.discount_minor,
+        before_lines=before_lines,
+        after_lines=view_sale(db, row, detail=True)["lines"],
     )
     db.commit()
     return view_sale(db, row, detail=True)
@@ -372,7 +526,7 @@ def add_deposit(
 
     def save():
         version(row, body.version)
-        apply_deposit(db, ctx, row, body.deposit_id, request)
+        apply_deposit(db, ctx, row, body.deposit_id, request, amount_minor=body.amount_minor)
         row.finalized_at = row.finalized_at or utcnow()
         finish(db, ctx, row, request)
         return view_sale(db, row, detail=True)
@@ -383,7 +537,7 @@ def add_deposit(
 @router.post("/sales/{identifier}/reconcile-deposit")
 def reconcile(
     identifier: UUID,
-    body: s.ApplyDeposit,
+    body: s.DepositReconciliation,
     db: DB,
     request: Request,
     key: Key,
@@ -451,11 +605,13 @@ def confirm_payment(
         if (
             payment.status != "PENDING"
             or row.status not in OPEN
-            or payment.amount_minor > balance(row)
+            or payment.amount_minor > balance(db, row)
         ):
             fail("El pago no se puede confirmar.")
         payment.status, payment.confirmed_at = "CONFIRMED", utcnow()
         row.paid_minor += payment.amount_minor
+        if row.finalized_at:
+            payment_receipt(db, ctx, row, payment)
         event(
             db,
             request,
@@ -471,6 +627,33 @@ def confirm_payment(
     return execute(db, ctx, "confirm_payment", key, body, save, payment_id)
 
 
+@router.post("/sales/{identifier}/payments/{payment_id}/reject")
+def reject_payment(
+    identifier: UUID,
+    payment_id: UUID,
+    body: s.Adjustment,
+    db: DB,
+    request: Request,
+    key: Key,
+    ctx=authorize("sales.payments.confirm"),
+):
+    row = find(db, ctx, m.Sale, identifier)
+
+    def save():
+        version(row, body.version)
+        payment = required(
+            db.scalar(select(m.Payment).filter_by(id=str(payment_id), sale_id=row.id))
+        )
+        if payment.status != "PENDING" or body.approval_id:
+            fail("El pago no se puede rechazar.")
+        payment.status = "REJECTED"
+        row.version += 1
+        event(db, request, ctx, row, "payment_rejected", payment_id=payment.id, reason=body.reason)
+        return view_sale(db, row, detail=True)
+
+    return execute(db, ctx, "reject_payment", key, body, save, payment_id)
+
+
 @router.post("/sales/{identifier}/refund")
 def return_sale(
     identifier: UUID,
@@ -480,10 +663,26 @@ def return_sale(
     key: Key,
     ctx=authorize("sales.refund"),
 ):
+    from app.modules.pos.approvals import consume
+
     row = find(db, ctx, m.Sale, identifier)
-    return execute(
-        db, ctx, "sale_refund", key, body, lambda: refund(db, ctx, row, body, request), row.id
-    )
+
+    def save():
+        approval = consume(
+            db,
+            ctx,
+            row,
+            "REFUND",
+            body,
+            mandatory=financial_policy(db, ctx.id).require_refund_approval,
+        )
+        previous = row.refunded_minor
+        result = refund(db, ctx, row, body, request)
+        if approval and approval.description["amount_minor"] != row.refunded_minor - previous:
+            fail("El importe de devolución cambió desde la autorización.")
+        return result
+
+    return execute(db, ctx, "sale_refund", key, body, save, row.id)
 
 
 @router.post("/sales/{identifier}/void")
@@ -495,10 +694,15 @@ def void(
     key: Key,
     ctx=authorize("sales.void"),
 ):
+    from app.modules.pos.approvals import consume
+
     row = find(db, ctx, m.Sale, identifier)
 
     def save():
         version(row, body.version)
+        consume(
+            db, ctx, row, "VOID", body, mandatory=financial_policy(db, ctx.id).require_void_approval
+        )
         if row.status not in OPEN or row.paid_minor or row.deposit_minor or row.tip_minor:
             fail("Utiliza una devolución para corregir una cuenta que recibió dinero.")
         for payment in db.scalars(select(m.Payment).filter_by(sale_id=row.id, status="PENDING")):
@@ -510,15 +714,16 @@ def void(
     return execute(db, ctx, "sale_void", key, body, save, row.id)
 
 
-@router.post("/sales/{identifier}/{operation}")
+@router.post("/sales/{identifier}/hold")
+@router.post("/sales/{identifier}/resume")
 def hold(
     identifier: UUID,
-    operation: Literal["hold", "resume"],
     body: s.Version,
     db: DB,
     request: Request,
     ctx=authorize("sales.create"),
 ):
+    operation = request.url.path.rsplit("/", 1)[-1]
     row = find(db, ctx, m.Sale, identifier)
     version(row, body.version)
     before, after = ("OPEN", "ON_HOLD") if operation == "hold" else ("ON_HOLD", "OPEN")
@@ -573,6 +778,17 @@ def settings(db: DB, ctx=authorize("pos.settings.manage")):
 @router.put("/pos/settings")
 def update_settings(body: s.Policy, db: DB, request: Request, ctx=authorize("pos.settings.manage")):
     all_branches(ctx)
+    if body.discount_excluded_items:
+        identifiers = {str(identifier) for identifier in body.discount_excluded_items}
+        available = set()
+        for model in (m.Product, o.Service):
+            available.update(
+                db.scalars(
+                    ctx.query(model).with_only_columns(model.id).where(model.id.in_(identifiers))
+                )
+            )
+        if available != identifiers:
+            fail("Selecciona productos o servicios disponibles en este negocio.", 422)
     row = policy(db, ctx.id, "finance") or o.Policy(tenant_id=ctx.id, name="finance")
     row.data = body.model_dump(mode="json")
     db.add(row)
@@ -593,8 +809,16 @@ def get_receipt(identifier: UUID, db: DB, ctx=authorize("receipts.view")):
 
 
 @router.get("/sales/{identifier}/receipt/pdf")
-def receipt_pdf(identifier: UUID, db: DB, ctx=authorize("receipts.print")):
-    row = sale_receipt(db, ctx, identifier)
+def receipt_pdf(
+    identifier: UUID,
+    db: DB,
+    paper: Literal["THERMAL_80", "LETTER"] | None = None,
+    ctx=authorize("receipts.print"),
+):
+    return sale_receipt_pdf(sale_receipt(db, ctx, identifier), paper)
+
+
+def sale_receipt_pdf(row, paper=None):
     data = row.snapshot
     return pdf(
         [
@@ -622,9 +846,11 @@ def receipt_pdf(identifier: UUID, db: DB, ctx=authorize("receipts.print")):
                 if payment["status"] == "CONFIRMED"
             ),
             data["thanks"],
+            data.get("policy", ""),
         ],
         row.code,
         letter=True,
+        thermal=(paper or data.get("paper")) == "THERMAL_80",
     )
 
 
@@ -645,4 +871,51 @@ def receipts(identifier: UUID, db: DB, ctx=authorize("receipts.view")):
             .filter_by(sale_id=row.id)
             .order_by(m.Receipt.created_at, m.Receipt.id)
         )
+    )
+
+
+@router.get("/financial-receipts/{identifier}/pdf")
+def internal_receipt(identifier: UUID, db: DB, ctx=authorize("receipts.print")):
+    row = find(db, ctx, m.Receipt, identifier)
+    permissions = {
+        "CJA": "cash_register.audit",
+        "APE": "cash_register.audit",
+        "COM": "tips.settle" if row.snapshot.get("tips") else "commissions.view_all",
+    }
+    if row.kind in permissions:
+        require(db, ctx, permissions[row.kind])
+    elif row.sale_id:
+        require(db, ctx, "sales.view")
+    data = row.snapshot
+    lines = [
+        "Comprobante interno no fiscal",
+        row.code,
+        data["business"],
+        data["branch"],
+        data["cashier"],
+        data["issued_at"],
+    ]
+    for key, label in {
+        "code": "Cuenta",
+        "amount_minor": "Importe",
+        "expected_minor": "Esperado",
+        "counted_minor": "Contado",
+        "difference_minor": "Diferencia",
+        "remaining_minor": "Saldo",
+        "method": "Método",
+        "reference": "Referencia",
+        "reason": "Motivo",
+    }.items():
+        if key in data and data[key] is not None:
+            value = money(data[key]) if key.endswith("_minor") else data[key]
+            lines.append(
+                f"{label} {data.get('currency', '') if key.endswith('_minor') else ''} {value}"
+            )
+    if row.kind == "VTA":
+        return sale_receipt_pdf(row)
+    return pdf(
+        [*lines, data["thanks"], data.get("policy", "")],
+        row.code,
+        letter=True,
+        thermal=data.get("paper") == "THERMAL_80",
     )

@@ -12,8 +12,13 @@ def attachment(data, media, name):
     )
 
 
-def pdf(lines, name, *, letter=False):
-    chunks = [lines[i : i + 38] for i in range(0, len(lines), 38)] or [[]]
+def pdf(lines, name, *, letter=False, inline=False, thermal=False):
+    from textwrap import wrap
+
+    if thermal:
+        lines = [segment for line in lines for segment in (wrap(str(line), 33) or [""])]
+    capacity = 32 if thermal else 38
+    chunks = [lines[i : i + capacity] for i in range(0, len(lines), capacity)] or [[]]
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"",
@@ -23,7 +28,10 @@ def pdf(lines, name, *, letter=False):
     for chunk in chunks:
         page = len(objects) + 1
         pages.append(f"{page} 0 R")
-        stream = ["BT /F1 10 Tf 40 750 Td 18 TL" if letter else "BT /F1 10 Tf 40 796 Td 18 TL"]
+        if thermal:
+            stream = ["BT /F1 9 Tf 12 540 Td 15 TL"]
+        else:
+            stream = ["BT /F1 10 Tf 40 750 Td 18 TL" if letter else "BT /F1 10 Tf 40 796 Td 18 TL"]
         for line in chunk:
             clean = (
                 str(line)
@@ -36,7 +44,7 @@ def pdf(lines, name, *, letter=False):
             stream.append(f"({clean[:114]}) Tj T*")
         stream.append("ET")
         payload = "\n".join(stream).encode("cp1252", errors="replace")
-        bounds = "612 792" if letter else "595 842"
+        bounds = "227 567" if thermal else "612 792" if letter else "595 842"
         objects += [
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {bounds}] /Resources << /Font << /F1 3 0 R >> >> /Contents {page + 1} 0 R >>".encode(),
             f"<< /Length {len(payload)} >>\nstream\n".encode() + payload + b"\nendstream",
@@ -51,7 +59,10 @@ def pdf(lines, name, *, letter=False):
     data += f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode()
     data += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets[1:])
     data += f"trailer << /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF".encode()
-    return attachment(bytes(data), "application/pdf", name + ".pdf")
+    response = attachment(bytes(data), "application/pdf", name + ".pdf")
+    if inline:
+        response.headers["Content-Disposition"] = f'inline; filename="{name}.pdf"'
+    return response
 
 
 def safe_cell(value):

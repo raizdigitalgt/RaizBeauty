@@ -48,6 +48,7 @@ import {
 } from "@/features/operations/module";
 import { OperationalDashboard } from "@/features/operations/dashboard";
 import { Agenda } from "@/features/appointments/agenda";
+import { FinancialWorkspace } from "@/features/pos/workspace";
 import {
   AppointmentReport,
   Waitlist,
@@ -415,6 +416,29 @@ function Shell({ me, area }: { me: Me; area: Area }) {
             <Waitlist key={scope} scope={scope} me={me} />
           ) : area === "tenant" && route === "reportes-citas" ? (
             <AppointmentReport key={scope} scope={scope} me={me} />
+          ) : area === "tenant" &&
+            [
+              "pos",
+              "cuentas-pendientes",
+              "ventas",
+              "caja",
+              "productos",
+              "finanzas",
+              "cuentas-por-cobrar",
+              "comisiones-pos",
+              "mis-comisiones",
+              "propinas",
+              "configuracion-pos",
+              "autorizaciones",
+            ].includes(route) ? (
+            <Suspense fallback={<p role="status">Cargando operaciones…</p>}>
+              <FinancialWorkspace
+                key={scope + route}
+                scope={scope}
+                me={me}
+                route={route}
+              />
+            </Suspense>
           ) : area === "tenant" && operationalRoutes.has(route) ? (
             <OperationsModule
               key={scope + route}

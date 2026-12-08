@@ -125,6 +125,11 @@ def seed_branch(db, tenant, branch):
             pending=position == 4,
         )
         row.status = status[position]
+        if row.status == "COMPLETED":
+            for step in appointment_steps(db, row.id):
+                step.status = "COMPLETED"
+                step.actual_start, step.actual_end = step.start, step.end
+                step.performed_by = step.specialist_id
         if row.status in {"NO_SHOW", "CANCELLED"}:
             release(db, a.Allocation.appointment_id == row.id)
         if row.status == "CANCELLED":

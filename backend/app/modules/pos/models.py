@@ -11,6 +11,45 @@ class Scope:
     branch_id: Mapped[str] = mapped_column(ForeignKey("branches.id"))
 
 
+class FinancialApproval(Base, Updated, Scope):
+    __tablename__ = "financial_approvals"
+    __table_args__ = (
+        Index("ix_financial_approvals_scope", "tenant_id", "branch_id", "status"),
+        CheckConstraint(
+            "(sale_id IS NOT NULL) + (cash_session_id IS NOT NULL) + (finance_entry_id IS NOT NULL) = 1",
+            name="single_target",
+        ),
+    )
+    sale_id: Mapped[str | None] = mapped_column(ForeignKey("sales.id"))
+    cash_session_id: Mapped[str | None] = mapped_column(ForeignKey("cash_sessions.id"))
+    finance_entry_id: Mapped[str | None] = mapped_column(ForeignKey("sale_finance_entries.id"))
+    requester_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(16), default="PENDING")
+    operation: Mapped[str] = mapped_column(String(24))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    version: Mapped[int]
+    description: Mapped[dict] = mapped_column(JSON)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class FinancialAttachment(Base, Entity):
+    __tablename__ = "financial_attachments"
+    __table_args__ = (UniqueConstraint("tenant_id", "kind", "source_id"),)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
+    kind: Mapped[str] = mapped_column(String(16))
+    source_id: Mapped[str] = mapped_column(String(36))
+    file_id: Mapped[str] = mapped_column(ForeignKey("private_files.id"), unique=True)
+
+
+class ReceivableAdjustment(Base, Entity):
+    __tablename__ = "receivable_adjustments"
+    sale_id: Mapped[str] = mapped_column(ForeignKey("sales.id"), index=True)
+    approval_id: Mapped[str] = mapped_column(ForeignKey("financial_approvals.id"), unique=True)
+    amount_minor: Mapped[int]
+    reason: Mapped[str] = mapped_column(String(500))
+
+
 class Product(Base, Updated):
     __tablename__ = "products"
     __table_args__ = (UniqueConstraint("tenant_id", "code"), UniqueConstraint("tenant_id", "sku"))
@@ -98,6 +137,7 @@ class CashSession(Base, Updated, Scope):
     currency: Mapped[str] = mapped_column(String(3))
     closed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     closing: Mapped[dict | None] = mapped_column(JSON)
+    closing_review: Mapped[dict | None] = mapped_column(JSON)
 
 
 class Movement(Base, Entity, Scope):
@@ -138,7 +178,7 @@ class Payment(Base, Updated):
 
 class DepositApplication(Base, Entity):
     __tablename__ = "sale_deposit_applications"
-    deposit_id: Mapped[str] = mapped_column(ForeignKey("appointment_deposits.id"), unique=True)
+    deposit_id: Mapped[str] = mapped_column(ForeignKey("appointment_deposits.id"), index=True)
     sale_id: Mapped[str] = mapped_column(ForeignKey("sales.id"), index=True)
     amount_minor: Mapped[int]
 
@@ -150,6 +190,19 @@ class DepositRecognition(Base, Entity):
     actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     amount_minor: Mapped[int]
     note: Mapped[str] = mapped_column(String(500))
+
+
+class FundCorrection(Base, Entity):
+    __tablename__ = "sale_fund_corrections"
+    sale_id: Mapped[str] = mapped_column(ForeignKey("sales.id"), index=True)
+    target_sale_id: Mapped[str | None] = mapped_column(ForeignKey("sales.id"))
+    approval_id: Mapped[str] = mapped_column(ForeignKey("financial_approvals.id"), unique=True)
+    payment_id: Mapped[str | None] = mapped_column(ForeignKey("sale_payments.id"))
+    application_id: Mapped[str | None] = mapped_column(ForeignKey("sale_deposit_applications.id"))
+    recognition_id: Mapped[str | None] = mapped_column(ForeignKey("sale_deposit_recognitions.id"))
+    kind: Mapped[str] = mapped_column(String(24))
+    amount_minor: Mapped[int]
+    snapshot: Mapped[dict] = mapped_column(JSON)
 
 
 class Sequence(Base):

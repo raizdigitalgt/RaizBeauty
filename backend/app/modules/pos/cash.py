@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import UUID, uuid4
 
 from fastapi import Request
@@ -8,9 +9,20 @@ from app.dependencies.access import DB
 from app.modules.operations.service import authorize, get_branch, require
 from app.modules.pos import models as m
 from app.modules.pos import schemas as s
+from app.modules.pos.approvals import consume, new_approval, status
 from app.modules.pos.checkout import receipt
+from app.modules.pos.receivables import ExportFormat, export, local_day
 from app.modules.pos.router import Key, execute, router
-from app.modules.pos.service import cash_balance, event, fail, find, live_session, movement, scoped
+from app.modules.pos.service import (
+    cash_balance,
+    event,
+    fail,
+    financial_policy,
+    find,
+    live_session,
+    movement,
+    scoped,
+)
 from app.modules.tenants.models import TenantMembership
 
 
@@ -98,6 +110,7 @@ def open_register(
         db.add(row)
         db.flush()
         movement(db, ctx, row, "OPENING", body.amount_minor, row.id, body.note)
+        receipt(db, ctx, row, "APE", {"amount_minor": body.amount_minor, "currency": row.currency})
         event(
             db,
             request,
@@ -113,13 +126,17 @@ def open_register(
 
 
 @router.get("/cash-sessions/current")
-def current(db: DB, branch_id: UUID, ctx=authorize("cash_register.view")):
+def current(
+    db: DB, branch_id: UUID, include_review: bool = False, ctx=authorize("cash_register.view")
+):
     branch = get_branch(db, ctx, branch_id)
     rows = db.scalars(scoped(ctx, m.CashSession).filter_by(branch_id=branch.id, closed_at=None))
     output = []
     for row in rows:
         register = db.get(m.Register, row.register_id)
-        if not register.data["user_ids"] or ctx.identity.user.id in register.data["user_ids"]:
+        if (include_review or not row.closing_review) and (
+            not register.data["user_ids"] or ctx.identity.user.id in register.data["user_ids"]
+        ):
             output.append(
                 {
                     "id": row.id,
@@ -127,9 +144,74 @@ def current(db: DB, branch_id: UUID, ctx=authorize("cash_register.view")):
                     "register_id": register.id,
                     "expected_minor": cash_balance(db, row),
                     "currency": row.currency,
+                    "under_review": bool(row.closing_review),
                 }
             )
     return output
+
+
+@router.get("/cash-sessions/history")
+def cash_history(
+    db: DB,
+    branch_id: UUID,
+    actor_id: UUID | None = None,
+    start: date | None = None,
+    end: date | None = None,
+    format: ExportFormat = "json",
+    ctx=authorize("cash_register.audit"),
+):
+    branch = get_branch(db, ctx, branch_id)
+    query = scoped(ctx, m.CashSession).filter_by(branch_id=branch.id)
+    if actor_id:
+        query = query.filter_by(actor_id=str(actor_id))
+    items = []
+    for row in db.scalars(query.order_by(m.CashSession.created_at.desc())):
+        day = local_day(row.closed_at or row.created_at, branch)
+        if (start and day < start) or (end and day > end):
+            continue
+        movements = list(db.scalars(select(m.Movement).filter_by(session_id=row.id)))
+        items.append(
+            {
+                "id": row.id,
+                "register": db.get(m.Register, row.register_id).name,
+                "actor_id": row.actor_id,
+                "opened_at": row.created_at,
+                "closed_at": row.closed_at,
+                "currency": row.currency,
+                "expected_minor": sum(item.amount_minor for item in movements),
+                "counted_minor": row.closing["counted_minor"] if row.closing else None,
+                "difference_minor": row.closing["difference_minor"] if row.closing else None,
+                "incoming_minor": sum(
+                    item.amount_minor for item in movements if item.amount_minor > 0
+                ),
+                "outgoing_minor": -sum(
+                    item.amount_minor for item in movements if item.amount_minor < 0
+                ),
+                "status": "CLOSED"
+                if row.closed_at
+                else "UNDER_REVIEW"
+                if row.closing_review
+                else "OPEN",
+            }
+        )
+    if format == "json":
+        return {"items": items}
+    headers = [
+        "Caja",
+        "Usuario",
+        "Apertura",
+        "Cierre",
+        "Moneda",
+        "Esperado",
+        "Contado",
+        "Diferencia",
+        "Entradas",
+        "Salidas",
+        "Estado",
+    ]
+    return export(
+        db, ctx, format, headers, [list(item.values())[1:] for item in items], "historial-caja"
+    )
 
 
 @router.get("/cash-sessions/{identifier}")
@@ -208,30 +290,91 @@ def count(
     row = find(db, ctx, m.CashSession, identifier)
 
     def save():
-        live_session(db, ctx, row.branch_id, row.id, row.currency)
+        live_session(db, ctx, row.branch_id, row.id, row.currency, reviewing=final)
         expected = cash_balance(db, row)
         difference = body.amount_minor - expected
-        if difference and final and not body.note.strip():
+        policy = financial_policy(db, ctx.id)
+        if (
+            difference
+            and final
+            and policy.cash_difference_reason_required
+            and not body.note.strip()
+        ):
             fail("Explica la diferencia para cerrar la caja.", 422)
-        item = m.CashCount(
-            session_id=row.id,
-            actor_id=ctx.identity.user.id,
-            final=final,
-            expected_minor=expected,
-            counted_minor=body.amount_minor,
-            snapshot={"denominations": denominations(body), "note": body.note},
-        )
-        db.add(item)
-        db.flush()
-        result = {
-            "count_id": item.id,
-            "expected_minor": expected,
-            "counted_minor": body.amount_minor,
-            "difference_minor": difference,
-            "currency": row.currency,
-        }
+        previous = row.closing_review
+        if final and body.review_version != (previous["version"] if previous else None):
+            fail("El arqueo cambió. Actualiza la sesión antes de continuar.")
+        if previous and not body.approval_id and previous["actor_id"] != ctx.identity.user.id:
+            fail("El responsable del arqueo debe registrar la corrección.", 403)
+        units = denominations(body)
+        if body.approval_id:
+            if not final or not previous:
+                fail("La caja no tiene un arqueo pendiente.")
+            approval = consume(db, ctx, row, "CASH_CLOSE", body, mandatory=True)
+            if expected != previous["expected_minor"]:
+                fail("El saldo de caja cambió desde el arqueo.")
+            result = {**previous, "approval_id": approval.id, "status": "CLOSED"}
+            item = db.get(m.CashCount, previous["count_id"])
+            item.final = True
+        else:
+            if previous:
+                old = db.get(m.FinancialApproval, previous["approval_id"])
+                if old and status(old) in {"PENDING", "APPROVED"}:
+                    old.status = "CANCELLED"
+            review = (
+                final
+                and policy.cash_review_required
+                and abs(difference) > policy.cash_tolerance_minor
+            )
+            item = m.CashCount(
+                session_id=row.id,
+                actor_id=ctx.identity.user.id,
+                final=final and not review,
+                expected_minor=expected,
+                counted_minor=body.amount_minor,
+                snapshot={"denominations": units, "note": body.note},
+            )
+            db.add(item)
+            db.flush()
+            result = {
+                "count_id": item.id,
+                "expected_minor": expected,
+                "counted_minor": body.amount_minor,
+                "difference_minor": difference,
+                "currency": row.currency,
+            }
+            if review:
+                revision = (previous["version"] if previous else 0) + 1
+                snapshot = {
+                    **result,
+                    "version": revision,
+                    "status": "UNDER_REVIEW",
+                    "denominations": units,
+                    "note": body.note,
+                    "actor_id": ctx.identity.user.id,
+                }
+                row.closing_review = snapshot
+                signed = body.model_copy(update={"review_version": revision})
+                approval = new_approval(
+                    db,
+                    ctx,
+                    row,
+                    "CASH_CLOSE",
+                    signed,
+                    {
+                        **snapshot,
+                        "register_id": row.register_id,
+                        "amount_minor": abs(difference),
+                        "reason": body.note,
+                    },
+                )
+                row.closing_review = {**snapshot, "approval_id": approval.id}
+                event(db, request, ctx, row, "cash_review_requested", **row.closing_review)
+                return row.closing_review
         if final:
             row.closed_at = utcnow()
+            row.closing_review = None
+            result["review_required"] = bool(body.approval_id)
             row.closing = result
             result = {**result, "receipt_code": receipt(db, ctx, row, "CJA", result).code}
         event(db, request, ctx, row, "cash_closed" if final else "cash_counted", **result)

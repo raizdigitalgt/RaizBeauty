@@ -34,8 +34,13 @@ from app.modules.operations import public as operation_public
 from app.modules.operations import references as operation_references  # noqa: F401
 from app.modules.operations import scheduling as operation_scheduling  # noqa: F401
 from app.modules.operations.router import router as operations
+from app.modules.pos import approvals as pos_approvals  # noqa: F401
 from app.modules.pos import cash as pos_cash  # noqa: F401
 from app.modules.pos import finance as pos_finance  # noqa: F401
+from app.modules.pos import funds as pos_funds  # noqa: F401
+from app.modules.pos import insights as pos_insights  # noqa: F401
+from app.modules.pos import pricing as pos_pricing  # noqa: F401
+from app.modules.pos import reconciliation as pos_reconciliation  # noqa: F401
 from app.modules.pos import router as pos
 from app.modules.reports import router as reports
 from app.modules.roles import router as roles

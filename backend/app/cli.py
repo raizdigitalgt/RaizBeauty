@@ -162,11 +162,37 @@ def print_demo_accounts(accounts):
 def main():
     parser = argparse.ArgumentParser(description="Administración local de Raíz Beauty")
     parser.add_argument(
-        "command", choices=["seed", "demo", "create-superadmin", "init-env", "restore-backup"]
+        "command",
+        choices=[
+            "seed",
+            "demo",
+            "create-superadmin",
+            "init-env",
+            "restore-backup",
+            "reconcile-finance",
+        ],
     )
     parser.add_argument("--id")
     parser.add_argument("--output")
     args = parser.parse_args()
+    if args.command == "reconcile-finance":
+        import json
+        from uuid import UUID
+
+        from app.modules.pos.reconciliation import reconcile_finance
+
+        try:
+            identifier = str(UUID(args.id)) if args.id else None
+        except ValueError:
+            parser.error("Indica un identificador de negocio válido.")
+        with Session(engine()) as db:
+            if identifier and db.get(Tenant, identifier) is None:
+                parser.error("Negocio no encontrado.")
+            result = reconcile_finance(db, identifier)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        if result["issues"]:
+            raise SystemExit(1)
+        return
     if args.command == "restore-backup":
         from uuid import UUID
 

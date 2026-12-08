@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from app.database.base import utcnow
 from app.modules.appointments import models as a
 from app.modules.appointments.service import appointment_steps
+from app.modules.audit.models import AuditLog
 from app.modules.audit.service import audit
 from app.modules.commercial.service import enforce_operation
 from app.modules.operations import models as o
@@ -13,7 +14,7 @@ from app.modules.operations.appointments_prep import assignment_for
 from app.modules.operations.router import policy
 from app.modules.operations.service import branch_ids, estimate, record, require
 from app.modules.pos import models as m
-from app.modules.pos.schemas import Method, Policy
+from app.modules.pos.schemas import Line, Method, Policy
 from app.modules.tenants.models import Branch, Tenant
 from app.shared.api import required
 
@@ -39,6 +40,16 @@ def find(db, ctx, model, identifier):
     return required(db.scalar(scoped(ctx, model).where(model.id == str(identifier))))
 
 
+def attach_financial_proof(db, ctx, kind, source, attachment):
+    from app.shared.files import store_file
+
+    if attachment:
+        file_id = store_file(db, ctx.id, attachment, "documents")
+        db.add(
+            m.FinancialAttachment(tenant_id=ctx.id, kind=kind, source_id=source, file_id=file_id)
+        )
+
+
 def event(db, request, ctx, row, action, **details):
     audit(
         db,
@@ -50,6 +61,20 @@ def event(db, request, ctx, row, action, **details):
         branch=getattr(row, "branch_id", None),
         actor=ctx.identity.user.id,
         details=details,
+    )
+
+
+def settlement_dates(db, ctx, branch_id):
+    return dict(
+        db.execute(
+            select(AuditLog.record_id, AuditLog.created_at)
+            .filter_by(
+                tenant_id=ctx.id,
+                branch_id=branch_id,
+                action="pos.settlement_confirmed",
+            )
+            .order_by(AuditLog.created_at)
+        ).all()
     )
 
 
@@ -93,14 +118,53 @@ def amount_discount(db, ctx, discount, total):
     amount = percentage(total, discount.amount) if discount.kind == "PERCENT" else discount.amount
     if amount > total:
         fail("El descuento supera el importe.", 422)
-    if amount * 10000 > total * financial_policy(db, ctx.id).discount_limit_bps:
-        require(db, ctx, "sales.discount.approve")
     return amount
 
 
 def get_lines(db, sale):
     return list(
         db.scalars(select(m.Line).filter_by(sale_id=sale.id).order_by(m.Line.created_at, m.Line.id))
+    )
+
+
+def deposit_allocated(db, deposit):
+    applied = db.scalar(
+        select(func.coalesce(func.sum(m.DepositApplication.amount_minor), 0)).filter_by(
+            deposit_id=deposit.id
+        )
+    )
+    released = db.scalar(
+        select(func.coalesce(func.sum(m.FundCorrection.amount_minor), 0))
+        .join(m.DepositApplication, m.DepositApplication.id == m.FundCorrection.application_id)
+        .where(m.DepositApplication.deposit_id == deposit.id)
+    )
+    return applied - released
+
+
+def deposit_returns(db, deposit):
+    return db.scalar(
+        select(func.coalesce(func.sum(m.FundCorrection.amount_minor), 0))
+        .join(m.DepositRecognition, m.DepositRecognition.id == m.FundCorrection.recognition_id)
+        .where(
+            m.DepositRecognition.deposit_id == deposit.id, m.FundCorrection.kind == "DEPOSIT_RETURN"
+        )
+    )
+
+
+def remaining_deposit(db, deposit):
+    if deposit.status == "REFUNDED":
+        return 0
+    return deposit.amount_minor - deposit_allocated(db, deposit) - deposit_returns(db, deposit)
+
+
+def recognized_deposit(db, deposit):
+    record = db.scalar(select(m.DepositRecognition).filter_by(deposit_id=deposit.id))
+    if not record:
+        return 0
+    return record.amount_minor - db.scalar(
+        select(func.coalesce(func.sum(m.FundCorrection.amount_minor), 0)).filter_by(
+            recognition_id=record.id, kind="DEPOSIT_RECONCILIATION"
+        )
     )
 
 
@@ -181,7 +245,13 @@ def line_values(db, ctx, branch, choice):
         ):
             fail("Producto no disponible en esta sucursal.", 404)
         unit = data["price_minor"]
-        snapshot.update(name=product.name, cost_minor=data["cost_minor"], kind="PRODUCT")
+        snapshot.update(
+            name=product.name,
+            cost_minor=data["cost_minor"],
+            kind="PRODUCT",
+            sku=product.sku,
+            product_unit=data["unit"],
+        )
     else:
         service = record(db, ctx.id, o.Service, choice.service_id, active=True)
         assignment = (
@@ -192,18 +262,41 @@ def line_values(db, ctx, branch, choice):
         if specialist and assignment is None:
             fail("Selecciona un especialista autorizado para este servicio.", 422)
         quote = estimate(db, ctx.id, service, branch.id, choice, assignment)
+        addon_rows = []
+        for item in choice.addons:
+            addon = db.get(o.Addon, str(item.id))
+            addon_rows.append(
+                {
+                    "id": addon.id,
+                    "name": addon.name,
+                    "quantity": item.quantity,
+                    "price_minor": addon.data["price_minor"],
+                    "duration": addon.data["duration"],
+                }
+            )
         unit = quote["price_minor"]
         snapshot.update(
             name=service.name,
             kind="SERVICE",
             variant_code=choice.variant_code,
-            addons=[{"id": str(item.id), "quantity": item.quantity} for item in choice.addons],
+            addons=addon_rows,
+            duration=quote["duration"],
+            total_minutes=quote["total_minutes"],
+            variant_name=next(
+                (
+                    item["name"]
+                    for item in service.data["variants"]
+                    if item["code"] == choice.variant_code
+                ),
+                None,
+            ),
             cost_minor=estimated_cost(db, service, choice.variant_code),
         )
     discount = amount_discount(db, ctx, choice.discount, unit * choice.quantity)
-    snapshot["base_discount_minor"] = discount
+    snapshot.update(base_discount_minor=discount, quoted_unit_minor=unit, notes=choice.notes)
     if choice.discount:
         snapshot["discount_reason"] = choice.discount.reason
+        snapshot["base_discount"] = choice.discount.model_dump(mode="json")
     return m.Line(
         service_id=str(choice.service_id) if choice.service_id else None,
         product_id=str(choice.product_id) if choice.product_id else None,
@@ -216,10 +309,55 @@ def line_values(db, ctx, branch, choice):
     )
 
 
-def cart(db, ctx, sale, branch, body):
-    if sale.status != "OPEN" or sale.paid_minor or sale.deposit_minor or sale.finalized_at:
+def package_lines(db, ctx, branch, choice):
+    from uuid import uuid4
+
+    require(db, ctx, "services.view")
+    package = record(db, ctx.id, o.Package, choice.package_id, ctx, active=True)
+    if package.data["branches"] and branch.id not in package.data["branches"]:
+        fail("El paquete no está disponible en la sucursal.", 422)
+    selected = {str(item.service_id): item for item in choice.selections}
+    if len(selected) != len(choice.selections) or not set(selected) <= {
+        item["service_id"] for item in package.data["items"]
+    }:
+        fail("Revisa los servicios seleccionados para el paquete.", 422)
+    result = []
+    for item in package.data["items"]:
+        value = selected.get(item["service_id"]) or Line(service_id=item["service_id"])
+        if (
+            value.quantity != 1
+            or value.discount
+            or (item["variant_codes"] and value.variant_code not in item["variant_codes"])
+        ):
+            fail("Selecciona una variante válida por servicio del paquete.", 422)
+        result.append(line_values(db, ctx, branch, value))
+    extras = [
+        sum(addon["price_minor"] * addon["quantity"] for addon in line.snapshot["addons"])
+        for line in result
+    ]
+    amounts = proportional(
+        package.data["price_minor"],
+        [line.unit_minor - extra for line, extra in zip(result, extras, strict=True)],
+    )
+    group = str(uuid4())
+    for line, amount, extra in zip(result, amounts, extras, strict=True):
+        line.unit_minor = line.total_minor = amount + extra
+        line.snapshot.update(
+            package_id=package.id,
+            package_name=package.name,
+            package_group=group,
+            package_base_minor=amount,
+            package_price_minor=package.data["price_minor"],
+        )
+    return result
+
+
+def cart(db, ctx, sale, branch, body, *, approved=False):
+    if sale.status not in {"OPEN", "PARTIALLY_PAID", "CREDIT"} or sale.refunded_minor:
         fail("La cuenta ya tiene operaciones financieras o está suspendida.")
     customer = str(body.customer_id) if body.customer_id else None
+    if sale.finalized_at and customer != sale.customer_id:
+        fail("La cuenta emitida conserva su cliente.")
     if sale.appointment_id and customer and customer != sale.customer_id:
         fail("La cuenta conserva al cliente de la cita.", 422)
     if customer and not sale.appointment_id:
@@ -229,28 +367,102 @@ def cart(db, ctx, sale, branch, body):
     if not sale.appointment_id:
         sale.customer_id = customer
     original = []
+    choices = {str(choice.line_id): choice for choice in body.lines if choice.line_id}
+    if len(choices) != sum(bool(choice.line_id) for choice in body.lines):
+        fail("La cuenta contiene referencias de línea repetidas.", 422)
+    editable = {}
     for line in get_lines(db, sale):
         if line.step_id:
             original.append(line)
+        elif line.snapshot.get("price_approval_id"):
+            fail("La cuenta tiene precios autorizados y su composición quedó fijada.")
+        elif line.id in choices and not line.snapshot.get("package_id"):
+            editable[line.id] = line
         else:
             db.delete(line)
-    lines = [*original, *(line_values(db, ctx, branch, choice) for choice in body.lines)]
+    if choices.keys() != editable.keys():
+        fail("Una línea seleccionada no pertenece a los conceptos editables de esta cuenta.", 422)
+    lines = original.copy()
+    for choice in body.lines:
+        proposed = line_values(db, ctx, branch, choice)
+        if choice.line_id:
+            existing = editable[str(choice.line_id)]
+            if (existing.service_id, existing.product_id) != (
+                proposed.service_id,
+                proposed.product_id,
+            ):
+                fail("Quita el concepto anterior para sustituir el servicio o producto.", 422)
+            for field in (
+                "specialist_id",
+                "quantity",
+                "unit_minor",
+                "total_minor",
+                "discount_minor",
+                "snapshot",
+            ):
+                setattr(existing, field, getattr(proposed, field))
+            proposed = existing
+        lines.append(proposed)
+    for package in body.packages:
+        lines.extend(package_lines(db, ctx, branch, package))
+    if len(lines) > 100:
+        fail("La cuenta supera el máximo de 100 conceptos.", 422)
     bases = [
         line.unit_minor * line.quantity - line.snapshot.get("base_discount_minor", 0)
         for line in lines
     ]
-    global_discount = amount_discount(db, ctx, body.discount, sum(bases))
+    policy = financial_policy(db, ctx.id)
+    excluded = {str(identifier) for identifier in policy.discount_excluded_items}
+    weights = [
+        0 if (line.product_id or line.service_id) in excluded else base
+        for line, base in zip(lines, bases, strict=True)
+    ]
+    if any(
+        (line.product_id or line.service_id) in excluded
+        and line.snapshot.get("base_discount_minor", 0)
+        for line in lines
+    ):
+        fail("Un concepto seleccionado no admite descuento.", 422)
+    global_discount = amount_discount(db, ctx, body.discount, sum(weights))
     gross = sum(line.unit_minor * line.quantity for line in lines)
     total_discount = gross - sum(bases) + global_discount
-    if total_discount * 10000 > gross * financial_policy(db, ctx.id).discount_limit_bps:
-        require(db, ctx, "sales.discount.approve")
-    for line, base, portion in zip(lines, bases, proportional(global_discount, bases), strict=True):
+    if sale.finalized_at:
+        held = db.scalar(
+            select(func.coalesce(func.sum(m.Payment.amount_minor), 0)).filter_by(
+                sale_id=sale.id, status="PENDING"
+            )
+        )
+        if (
+            gross
+            - total_discount
+            + sale.tip_minor
+            + (adjustment_total(db, sale.id) if sale.due_on else 0)
+            <= sale.paid_minor + sale.deposit_minor + held
+        ):
+            fail("La edición debe dejar saldo para los fondos aplicados y los pagos pendientes.")
+    role_limit = max(
+        (policy.discount_role_limits.get(role, policy.discount_limit_bps) for role in ctx.roles),
+        default=policy.discount_limit_bps,
+    )
+    if not approved and (
+        total_discount * 10000 > gross * min(role_limit, policy.discount_limit_bps)
+        or any(
+            line.snapshot.get("base_discount_minor", 0) * 10000
+            > line.unit_minor * line.quantity * policy.discount_line_limit_bps
+            for line in lines
+        )
+    ):
+        fail("El descuento requiere autorización financiera.")
+    for line, base, portion in zip(
+        lines, bases, proportional(global_discount, weights), strict=True
+    ):
         line.sale_id = sale.id
         line.discount_minor = line.unit_minor * line.quantity - base + portion
         line.total_minor = base - portion
         line.snapshot = {
             **line.snapshot,
             "global_discount_reason": body.discount.reason if body.discount else None,
+            "global_discount": body.discount.model_dump(mode="json") if body.discount else None,
         }
         db.add(line)
     sale.total_minor = gross - total_discount
@@ -295,6 +507,9 @@ def from_appointment(db, appointment, actor=None):
             "name": step.snapshot["service_name"],
             "kind": "SERVICE",
             "catalog_price_minor": step.snapshot["price_minor"],
+            "package_id": appointment.package_id,
+            "package_group": appointment.id if appointment.package_id else None,
+            "performed_at": (step.actual_start or step.start).isoformat(),
             "base_discount_minor": 0,
             "cost_minor": estimated_cost(db, service, step.snapshot.get("variant_code")),
             "commission": commission_rule(
@@ -378,13 +593,14 @@ def method(db, tenant, branch, code):
     return value
 
 
-def live_session(db, ctx, branch, identifier, currency):
+def live_session(db, ctx, branch, identifier, currency, *, reviewing=False):
     if not identifier:
         fail("Selecciona una caja abierta para el movimiento en efectivo.")
     row = find(db, ctx, m.CashSession, identifier)
     register = db.get(m.Register, row.register_id)
     if (
         row.closed_at
+        or (row.closing_review is not None and not reviewing)
         or row.branch_id != branch
         or row.currency != currency
         or (register.data["user_ids"] and ctx.identity.user.id not in register.data["user_ids"])
@@ -418,22 +634,38 @@ def movement(db, ctx, session, kind, amount, reference=None, note=""):
     return row
 
 
-def balance(sale):
-    return sale.total_minor + sale.tip_minor - sale.paid_minor - sale.deposit_minor
+def adjustment_total(db, sale_id):
+    return db.scalar(adjustment_query(sale_id))
+
+
+def adjustment_query(sale_id):
+    return select(func.coalesce(func.sum(m.ReceivableAdjustment.amount_minor), 0)).where(
+        m.ReceivableAdjustment.sale_id == sale_id
+    )
+
+
+def balance(db, sale):
+    principal = sale.total_minor + sale.tip_minor - sale.paid_minor - sale.deposit_minor
+    return principal + adjustment_total(db, sale.id) if sale.due_on else principal
 
 
 def view_sale(db, row, *, detail=False):
     result = {column.key: getattr(row, column.key) for column in m.Sale.__table__.columns}
     customer = db.get(o.Customer, row.customer_id) if row.customer_id else None
     result.update(
-        balance_minor=max(0, balance(row)) if row.status != "VOIDED" else 0,
+        balance_minor=max(0, balance(db, row)) if row.status != "VOIDED" else 0,
         customer=customer.name if customer else "Cliente ocasional",
+        adjustment_minor=adjustment_total(db, row.id) if row.due_on else 0,
     )
     if detail:
+        lines = get_lines(db, row)
+        result["global_discount"] = lines[0].snapshot.get("global_discount") if lines else None
         result["lines"] = [
             {
                 "id": line.id,
                 "step_id": line.step_id,
+                "service_id": line.service_id,
+                "product_id": line.product_id,
                 "quantity": line.quantity,
                 "unit_minor": line.unit_minor,
                 "total_minor": line.total_minor,
@@ -441,10 +673,28 @@ def view_sale(db, row, *, detail=False):
                 "specialist_id": line.specialist_id,
                 **{
                     key: line.snapshot.get(key)
-                    for key in ("name", "kind", "variant_code", "addons")
+                    for key in (
+                        "name",
+                        "kind",
+                        "variant_code",
+                        "variant_name",
+                        "addons",
+                        "base_discount",
+                        "duration",
+                        "total_minutes",
+                        "notes",
+                        "package_id",
+                        "package_name",
+                        "package_group",
+                        "performed_at",
+                        "sku",
+                        "product_unit",
+                        "original_unit_minor",
+                        "price_approval_id",
+                    )
                 },
             }
-            for line in get_lines(db, row)
+            for line in lines
         ]
         result["payments"] = [
             {
@@ -453,6 +703,8 @@ def view_sale(db, row, *, detail=False):
                 "amount_minor": item.amount_minor,
                 "change_minor": item.change_minor,
                 "status": item.status,
+                "reference": item.reference,
+                "has_attachment": item.file_id is not None,
                 "created_at": item.created_at,
             }
             for item in db.scalars(

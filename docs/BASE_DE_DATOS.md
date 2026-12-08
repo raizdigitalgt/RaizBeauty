@@ -1,5 +1,22 @@
 # Base de datos
 
+La revisión 0012 incorpora 17 tablas de finanzas del salón. Conserva unicidad por cita, paso de atención, aplicación de anticipo, correlativo y sesión de caja abierta. El estado de crédito y los vencimientos se guardan en la propia cuenta de venta.
+
+```mermaid
+erDiagram
+    APPOINTMENT o|--o| SALE : origina
+    SALE ||--|{ SALE_LINE : contiene
+    SALE ||--o{ SALE_PAYMENT : recibe
+    SALE ||--o{ DEPOSIT_APPLICATION : acredita
+    SALE ||--o{ RECEIPT : documenta
+    SALE ||--o{ REFUND : conserva
+    CASH_REGISTER ||--o{ CASH_SESSION : abre
+    CASH_SESSION ||--o{ MOVEMENT : suma
+    CASH_SESSION ||--o{ CASH_COUNT : arquea
+    SALE_LINE ||--o{ EARNING : reconoce
+    SETTLEMENT o|--o{ EARNING : liquida
+```
+
 La revisión 0009 añade `appointments`, `appointment_services`, `appointment_allocations`, `appointment_events`, `appointment_deposits`, `reservation_holds`, `booking_idempotency`, `booking_rate_limits`, `public_booking_management_tokens` y `waitlist_entries`. Las ocupaciones identifican una cita o retención y un especialista o recurso. Los índices cubren alcance de agenda, conflictos por intervalo y vencimientos. Los precios usan unidades menores y los instantes se guardan en UTC.
 
 SQLite usa WAL, `busy_timeout=5000` y claves foráneas activas en cada conexión. Se inicia una transacción por operación y las escrituras se serializan con `BEGIN IMMEDIATE` para evitar decisiones contradictorias sobre sucursales y tokens. Las marcas de tiempo se guardan en UTC. Los UUID de registros usan cadenas normalizadas de 36 caracteres.

@@ -76,6 +76,14 @@ En desarrollo, el buzón `backend/var/mail` sigue disponible para recuperación 
 
 ## Documentación
 
+El cierre de la Fase 5.2 incorpora la revisión 0015 para guardar tramos de anticipos y correcciones autorizadas de fondos. [Estado y verificaciones](docs/FASE_5_2_ENTREGA.md)
+
+La Fase 5.2 usa Alembic 0014. Actualiza la base y ejecuta `python -m app.cli seed` para renovar permisos. [Entrega de la Fase 5.2](docs/FASE_5_2_ENTREGA.md)
+
+La Fase 5.1 usa Alembic 0013. Tras ejecutar `python -m alembic upgrade head`, ejecuta `python -m app.cli seed` para actualizar permisos. Abre **Finanzas**, **Cuentas por cobrar** o **Autorizaciones** desde el salón. El diagnóstico local se ejecuta con `python -m app.cli reconcile-finance`. [Entrega de la Fase 5.1](docs/FASE_5_1_ENTREGA.md)
+
+La Fase 5 habilita el POS, caja y finanzas operativas. Actualiza a la revisión 0012 y ejecuta el seed para cargar los permisos. [Entrega de la Fase 5](docs/FASE_5_ENTREGA.md)
+
 La Fase 4.1 añade simultaneidad, sincronización de agenda, series, comunicaciones y reporte consolidado. Ejecuta las revisiones 0010 y 0011 con `python -m alembic upgrade head` y luego `python -m app.cli seed`. [Entrega de la Fase 4.1](docs/FASE_4_1_ENTREGA.md)
 
 La agenda se abre en `/app/agenda`. Actualiza a la migración 0009, ejecuta el seed para cargar los permisos y arranca el worker para procesar vencimientos y recordatorios. El demo añade citas a Bella Studio y Glamour Nails cuando sus horarios lo permiten. [Entrega de la Fase 4](docs/FASE_4_ENTREGA.md)

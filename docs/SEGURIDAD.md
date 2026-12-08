@@ -1,5 +1,7 @@
 # Seguridad
 
+Los cobros de salón se calculan en el servidor mediante enteros y usan permisos, alcance comercial, sucursal, versión e idempotencia. La referencia de un pago manual no contiene datos completos de tarjeta. Los comprobantes adjuntos se sirven desde almacenamiento privado con autorización.
+
 El portal de citas usa DTO públicos con menos datos que las respuestas internas, una credencial en el encabezado al gestionar una cita, hash de credenciales en SQLite y control persistente de frecuencia. El código de reservación solo sirve como referencia. La selección de recursos, el precio, la duración y los conflictos se resuelven en el backend dentro de la transacción de confirmación.
 
 El JWT dura cinco minutos y se valida con emisor y audiencia. La sesión persistida vence en catorce días y se verifica en cada operación autenticada. El refresh se almacena como digest HMAC, se rota en cada uso y revoca la sesión cuando se reutiliza un valor anterior. Las cookies son HttpOnly y SameSite=Lax, y se marcan Secure en producción.

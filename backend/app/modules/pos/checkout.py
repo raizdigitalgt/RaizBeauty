@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -9,7 +10,10 @@ from app.modules.operations.service import require
 from app.modules.pos import models as m
 from app.modules.pos.service import (
     OPEN,
+    adjustment_query,
+    attach_financial_proof,
     balance,
+    deposit_allocated,
     employee,
     event,
     fail,
@@ -20,9 +24,11 @@ from app.modules.pos.service import (
     movement,
     number,
     percentage,
+    recognized_deposit,
+    remaining_deposit,
     view_sale,
 )
-from app.modules.tenants.models import Branch
+from app.modules.tenants.models import Branch, TenantSettings
 from app.shared.api import required
 from app.shared.files import store_file
 
@@ -32,7 +38,7 @@ def version(row, expected):
         fail("La operación cambió. Actualiza antes de intentar nuevamente.")
 
 
-def apply_deposit(db, ctx, sale, identifier, request):
+def apply_deposit(db, ctx, sale, identifier, request, *, amount_minor=None):
     if sale.status not in OPEN - {"ON_HOLD"} or not sale.appointment_id:
         fail("Esta cuenta no admite anticipos.")
     deposit = required(
@@ -52,25 +58,37 @@ def apply_deposit(db, ctx, sale, identifier, request):
         or appointment.customer_id != sale.customer_id
     ):
         fail("El anticipo no está disponible para esta cuenta.")
-    if not db.scalar(
-        select(m.DepositRecognition.id).filter_by(deposit_id=deposit.id, tenant_id=ctx.id)
-    ):
+    recognized = recognized_deposit(db, deposit)
+    if not recognized:
         fail("Reconcilia el anticipo histórico antes de aplicarlo.")
-    if db.scalar(select(m.DepositApplication.id).filter_by(deposit_id=deposit.id)):
-        fail("El anticipo ya fue aplicado.")
+    available = remaining_deposit(db, deposit)
+    recognized_available = recognized - deposit_allocated(db, deposit)
     pending = db.scalar(
         select(func.coalesce(func.sum(m.Payment.amount_minor), 0)).filter_by(
             sale_id=sale.id, status="PENDING"
         )
     )
-    if deposit.amount_minor > balance(sale) - pending:
+    amount = recognized_available if amount_minor is None else amount_minor
+    if not 0 < amount <= min(available, recognized_available, balance(db, sale) - pending):
         fail("El anticipo supera el saldo pendiente.")
-    db.add(
-        m.DepositApplication(
-            sale_id=sale.id, deposit_id=deposit.id, amount_minor=deposit.amount_minor
-        )
+    application = m.DepositApplication(sale_id=sale.id, deposit_id=deposit.id, amount_minor=amount)
+    db.add(application)
+    db.flush()
+    sale.deposit_minor += amount
+    receipt(
+        db,
+        ctx,
+        sale,
+        "ANT",
+        {
+            "amount_minor": amount,
+            "currency": sale.currency,
+            "reference": deposit.id,
+            "application_id": application.id,
+            "method": deposit.method,
+        },
+        sale=sale.id,
     )
-    sale.deposit_minor += deposit.amount_minor
     event(
         db,
         request,
@@ -78,12 +96,21 @@ def apply_deposit(db, ctx, sale, identifier, request):
         sale,
         "deposit_applied",
         deposit_id=deposit.id,
-        amount_minor=deposit.amount_minor,
+        application_id=application.id,
+        available_minor=available - amount,
+        amount_minor=amount,
     )
 
 
 def receipt(db, ctx, row, kind, snapshot, *, sale=None):
     branch = db.get(Branch, row.branch_id)
+    policy = financial_policy(db, ctx.id)
+    appearance = db.scalar(select(TenantSettings).filter_by(tenant_id=ctx.id))
+    logo = (
+        f"/api/v1/public/logos/{appearance.logo_file_id}"
+        if appearance and appearance.logo_file_id
+        else ctx.tenant.logo_url
+    )
     result = m.Receipt(
         tenant_id=ctx.id,
         branch_id=branch.id,
@@ -92,20 +119,42 @@ def receipt(db, ctx, row, kind, snapshot, *, sale=None):
         kind=kind,
         source_id=row.id,
         snapshot={
-            "business": ctx.tenant.name,
-            "nit": ctx.tenant.nit,
+            "business": policy.receipt_business_name or ctx.tenant.name,
+            "nit": (policy.receipt_nit or ctx.tenant.nit) if policy.receipt_show_nit else None,
             "branch": branch.name,
-            "address": branch.address,
-            "phone": branch.phone,
+            "address": policy.receipt_address or branch.address,
+            "phone": policy.receipt_phone or branch.phone,
             "cashier": ctx.identity.user.name,
             "issued_at": utcnow().isoformat(),
-            "thanks": financial_policy(db, ctx.id).receipt_text,
+            "thanks": policy.receipt_text,
+            "policy": policy.receipt_policy,
+            "paper": policy.receipt_paper,
+            "logo_url": logo if policy.receipt_show_logo else None,
             **snapshot,
         },
     )
     db.add(result)
     db.flush()
     return result
+
+
+def payment_receipt(db, ctx, sale, payment):
+    return receipt(
+        db,
+        ctx,
+        sale,
+        "ABO",
+        {
+            "currency": sale.currency,
+            "code": sale.code,
+            "payment_id": payment.id,
+            "amount_minor": payment.amount_minor,
+            "method": payment.method,
+            "reference": payment.reference,
+            "remaining_minor": balance(db, sale),
+        },
+        sale=sale.id,
+    )
 
 
 def earn(db, sale):
@@ -135,11 +184,12 @@ def earn(db, sale):
             )
 
 
-def finish(db, ctx, sale, request):
-    if balance(sale) == 0:
+def finish(db, ctx, sale, request, *, earn_commissions=True):
+    if balance(db, sale) == 0:
         sale.status = "PAID"
-        if "tenant.commissions.view_all" in ctx.permissions or any(
-            line.snapshot.get("commission") for line in get_lines(db, sale)
+        if earn_commissions and (
+            "tenant.commissions.view_all" in ctx.permissions
+            or any(line.snapshot.get("commission") for line in get_lines(db, sale))
         ):
             from fastapi import HTTPException
 
@@ -168,6 +218,7 @@ def finish(db, ctx, sale, request):
                 "paid_minor",
                 "discount_minor",
                 "tip_minor",
+                "adjustment_minor",
                 "payments",
                 "lines",
             )
@@ -178,18 +229,18 @@ def finish(db, ctx, sale, request):
         event(db, request, ctx, sale, "sale_paid", total_minor=sale.total_minor)
 
 
-def checkout(db, ctx, sale, body, request):
+def checkout(db, ctx, sale, body, request, *, approval_preview=False):
     version(sale, body.version)
     if sale.status not in OPEN - {"ON_HOLD"} or not get_lines(db, sale):
         fail("La cuenta no está disponible para cobrar.")
-    if body.credit_due:
+    if body.credit_due or body.approval_id:
         require(db, ctx, "receivables.manage")
-        local = utcnow().astimezone(ZoneInfo(db.get(Branch, sale.branch_id).timezone)).date()
-        if (
-            not financial_policy(db, ctx.id).credit_enabled
-            or not sale.customer_id
-            or body.credit_due < local
-        ):
+        if sale.finalized_at or not body.credit_due:
+            fail("El vencimiento de una cuenta emitida se cambia mediante autorización.")
+        branch = db.get(Branch, sale.branch_id)
+        local = utcnow().astimezone(ZoneInfo(branch.timezone)).date()
+        policy = financial_policy(db, ctx.id)
+        if not policy.credit_enabled or not sale.customer_id or body.credit_due < local:
             fail(
                 "El crédito requiere política activa, cliente identificado y vencimiento vigente.",
                 422,
@@ -244,7 +295,7 @@ def checkout(db, ctx, sale, body, request):
                 sale_id=sale.id, status="PENDING"
             )
         )
-        if leg.amount_minor > balance(sale) - pending:
+        if leg.amount_minor > balance(db, sale) - pending:
             fail("El pago supera el saldo disponible.")
         session = (
             live_session(db, ctx, sale.branch_id, body.cash_session_id, sale.currency)
@@ -278,15 +329,129 @@ def checkout(db, ctx, sale, body, request):
                 payment_id=payment.id,
                 amount_minor=leg.amount_minor,
             )
-    if body.tips and balance(sale):
+            if sale.finalized_at or sale.due_on:
+                payment_receipt(db, ctx, sale, payment)
+    if body.tips and balance(db, sale):
         fail("La propina debe quedar efectivamente pagada en la misma operación.")
-    if balance(sale) and not (body.partial or sale.due_on):
+    if balance(db, sale) and not (body.partial or sale.due_on):
         fail("Completa los pagos confirmados o autoriza el saldo parcial.")
-    if balance(sale) and not (body.payments or body.deposit_ids or sale.due_on):
+    if balance(db, sale) and not (body.payments or body.deposit_ids or sale.due_on):
         fail("Registra un pago o un crédito autorizado.", 422)
+    if body.credit_due:
+        from app.modules.pos.approvals import consume
+
+        credit_balance = (
+            m.Sale.total_minor
+            + m.Sale.tip_minor
+            - m.Sale.paid_minor
+            - m.Sale.deposit_minor
+            + adjustment_query(m.Sale.id).correlate(m.Sale).scalar_subquery()
+        )
+        open_accounts = list(
+            db.execute(
+                select(m.Sale.due_on, credit_balance, Branch.timezone)
+                .join(Branch, Branch.id == m.Sale.branch_id)
+                .where(
+                    m.Sale.tenant_id == ctx.id,
+                    m.Sale.customer_id == sale.customer_id,
+                    m.Sale.currency == sale.currency,
+                    m.Sale.id != sale.id,
+                    m.Sale.status.in_(OPEN),
+                    m.Sale.due_on.is_not(None),
+                    credit_balance > 0,
+                )
+            )
+        )
+        exceeds_policy = balance(db, sale) > 0 and (
+            body.credit_due > local + timedelta(days=policy.credit_days)
+            or len(open_accounts) >= policy.credit_max_open
+            or (
+                policy.credit_limit_minor > 0
+                and balance(db, sale) + sum(amount for _, amount, _ in open_accounts)
+                > policy.credit_limit_minor
+            )
+            or (
+                not policy.credit_overdue_allowed
+                and any(
+                    due < utcnow().astimezone(ZoneInfo(zone)).date()
+                    for due, _, zone in open_accounts
+                )
+            )
+        )
+        if exceeds_policy and not policy.credit_exceptions_allowed:
+            fail("El crédito excede las condiciones configuradas.", 422)
+        if not approval_preview:
+            approval = consume(db, ctx, sale, "CREDIT", body, mandatory=exceeds_policy)
+            if approval and approval.description["amount_minor"] != balance(db, sale):
+                fail("El saldo del crédito cambió desde la autorización.")
     sale.finalized_at = sale.finalized_at or utcnow()
     finish(db, ctx, sale, request)
     return view_sale(db, sale, detail=True)
+
+
+def refund_funds(db, sale, total):
+    """Allocate merchant refunds to payments first, then deposit applications."""
+    used = Counter()
+    legacy = 0
+    for item in db.scalars(select(m.Refund).filter_by(sale_id=sale.id)):
+        funds = item.snapshot.get("funds")
+        if funds is None:
+            legacy += item.amount_minor
+        else:
+            for fund in funds:
+                used[(fund["kind"], fund["id"])] += fund["amount_minor"]
+    payments = list(
+        db.scalars(
+            select(m.Payment)
+            .filter_by(sale_id=sale.id, status="CONFIRMED")
+            .order_by(m.Payment.confirmed_at, m.Payment.id)
+        )
+    )
+    deposits = list(
+        db.scalars(
+            select(m.DepositApplication)
+            .filter_by(sale_id=sale.id)
+            .order_by(m.DepositApplication.created_at, m.DepositApplication.id)
+        )
+    )
+    incoming = list(
+        db.scalars(
+            select(m.FundCorrection)
+            .filter_by(target_sale_id=sale.id)
+            .order_by(m.FundCorrection.created_at, m.FundCorrection.id)
+        )
+    )
+    for change in db.scalars(select(m.FundCorrection).filter_by(sale_id=sale.id)):
+        if change.kind in {"PAYMENT_REVERSE", "PAYMENT_REASSIGN"}:
+            used[("PAYMENT", change.payment_id)] += change.amount_minor
+        elif change.kind == "DEPOSIT_RELEASE":
+            used[("DEPOSIT", change.application_id)] += change.amount_minor
+    if legacy and deposits:
+        fail("La devolución histórica requiere conciliar sus orígenes antes de continuar.")
+    funds = []
+    reserved = sale.tip_minor + legacy
+    for kind, records in (
+        ("PAYMENT", payments),
+        ("REASSIGNED_PAYMENT", incoming),
+        ("DEPOSIT", deposits),
+    ):
+        for row in records:
+            effective = max(0, row.amount_minor - used[(kind, row.id)])
+            # Reserve tips against the original inflows before counting previous refunds.
+            reserved_here = min(reserved, row.amount_minor)
+            amount = min(total, max(0, effective - reserved_here))
+            reserved -= reserved_here
+            if amount:
+                fund = {"kind": kind, "id": row.id, "amount_minor": amount}
+                if kind == "DEPOSIT":
+                    fund["deposit_id"] = row.deposit_id
+                if kind == "REASSIGNED_PAYMENT":
+                    fund["payment_id"] = row.payment_id
+                funds.append(fund)
+                total -= amount
+            if not total:
+                return funds
+    fail("Las fuentes originales no cubren la devolución.")
 
 
 def refund(db, ctx, sale, body, request):
@@ -343,6 +508,7 @@ def refund(db, ctx, sale, body, request):
         sale.paid_minor + sale.deposit_minor - sale.tip_minor - sale.refunded_minor,
     ):
         fail("La devolución excede el saldo efectivamente cobrado.")
+    funds = refund_funds(db, sale, total)
     config = method(db, ctx.id, sale.branch_id, body.method)
     session = (
         live_session(db, ctx, sale.branch_id, body.cash_session_id, sale.currency)
@@ -355,10 +521,11 @@ def refund(db, ctx, sale, body, request):
         amount_minor=total,
         method=body.method,
         session_id=session.id if session else None,
-        snapshot={"lines": selections, "reason": body.reason},
+        snapshot={"lines": selections, "reason": body.reason, "funds": funds},
     )
     db.add(row)
     db.flush()
+    attach_financial_proof(db, ctx, "REFUND", row.id, body.attachment)
     if session:
         movement(db, ctx, session, "REFUND", -total, row.id)
     sale.refunded_minor += total

@@ -377,7 +377,7 @@ def test_financial_restore_and_demo(client, tmp_path, monkeypatch):
             restore_isolated(db.get(BackupRecord, backup.json()["id"]), tmp_path / "restored")[
                 "revision"
             ]
-            == "0012"
+            == "0015"
         )
     copy = create_engine("sqlite:///" + (tmp_path / "restored" / "restored.sqlite3").as_posix())
     try:
@@ -426,7 +426,18 @@ def test_cash_transfer_tip_and_compensating_expense(client):
     assert expense.status_code == 201, expense.text
     record = "finance/entries/" + expense.json()["id"] + "/reverse"
     reversal = {"reason": "Corrección del gasto", "cash_session_id": first}
-    assert write(client, record, reversal).status_code == 200
+    assert write(client, record, reversal).status_code == 409
+    approval = write(
+        client, record.removesuffix("/reverse") + "/compensation-request", reversal
+    ).json()["id"]
+    assert login(client, "admin.bella-studio").is_success
+    assert write(
+        client,
+        f"financial-approvals/{approval}/decision",
+        {"decision": "APPROVED", "reason": "Revisión del gasto"},
+    ).is_success
+    assert login(client).is_success
+    assert write(client, record, {**reversal, "approval_id": approval}).status_code == 200
     assert write(client, record, reversal).status_code == 409
     row = sale(client, branch, service)
     payment = write(

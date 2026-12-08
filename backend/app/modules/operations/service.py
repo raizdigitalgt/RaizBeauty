@@ -358,7 +358,15 @@ def estimate(db, tenant_id, service, branch, body, assignment=None):
     distinct([item.id for item in body.addons])
     for choice in body.addons:
         addon = record(db, tenant_id, m.Addon, choice.id, active=True)
-        if addon.id not in data["addon_ids"] or choice.quantity > addon.data["max_quantity"]:
+        if (
+            addon.id not in data["addon_ids"]
+            or choice.quantity > addon.data["max_quantity"]
+            or (addon.data.get("branches") and str(branch) not in addon.data["branches"])
+            or (
+                addon.data.get("variant_codes")
+                and body.variant_code not in addon.data["variant_codes"]
+            )
+        ):
             raise HTTPException(422, "El complemento o su cantidad no están permitidos.")
         values["price_minor"] += addon.data["price_minor"] * choice.quantity
         values["duration"] += addon.data["duration"] * choice.quantity

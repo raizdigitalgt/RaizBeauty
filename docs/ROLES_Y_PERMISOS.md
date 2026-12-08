@@ -1,5 +1,9 @@
 # Roles y permisos
 
+`tenant.sales.approvals.review` habilita la decisión de solicitudes con un usuario distinto y se combina con el permiso de la operación. Se comprueban tenant, sucursal, versión y alcance del plan. [Autorizaciones financieras](AUTORIZACIONES_FINANCIERAS.md)
+
+POS, ventas, caja, comprobantes, finanzas, crédito, comisiones y propinas tienen permisos separados. El especialista consulta sus propias comisiones. Los cajeros cobran y operan cajas autorizadas. El acceso a comprobantes privados de pago requiere autorización de revisión.
+
 Los reportes multisucursal exigen `tenant.appointment_reports.consolidated` y el entitlement `consolidated_reports`. El historial y el reenvío de comunicaciones tienen permisos independientes. El socket distingue agenda general y propia y vuelve a comprobar la sesión en cada ciclo.
 
 Los permisos `tenant.calendar.*`, `tenant.appointments.*` y `tenant.waitlist.*` se vinculan al entitlement `appointments`. Los administradores y propietarios mantienen sus permisos de gestión. Recepción y gerencia de sucursal reciben permisos de operación dentro de sus sucursales, con revisión de anticipos reservada a roles autorizados. Especialistas consultan sus citas y actualizan sus pasos cuando su perfil laboral está vinculado a la membresía.

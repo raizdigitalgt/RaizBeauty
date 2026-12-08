@@ -63,6 +63,11 @@ PERMISSIONS.update(
     }
 )
 PERMISSIONS["tenant.financial_reports.consolidated"] = "consolidated_reports"
+PERMISSIONS["tenant.sales.approvals.review"] = "pos"
+PERMISSIONS["tenant.sales.price.request"] = "pos"
+PERMISSIONS["tenant.sales.price.approve"] = "pos"
+PERMISSIONS["tenant.cash_register.difference.approve"] = "cash_register"
+PERMISSIONS["tenant.finance.compensation.approve"] = "advanced_finance"
 PERMISSIONS["tenant.financial_reports.export_advanced"] = "advanced_reports"
 PERMISSIONS["tenant.appointment_reports.export_advanced"] = "advanced_reports"
 PERMISSIONS["tenant.appointment_reports.consolidated"] = "consolidated_reports"

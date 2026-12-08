@@ -1,20 +1,33 @@
 from collections import defaultdict
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Query, Request
+from fastapi import Depends, Query, Request
 from pydantic import AwareDatetime
 from sqlalchemy import select
 
-from app.dependencies.access import DB
+from app.dependencies.access import DB, tenant_context
 from app.modules.operations import models as o
 from app.modules.operations.service import authorize, get_branch, require
 from app.modules.pos import models as m
 from app.modules.pos import schemas as s
+from app.modules.pos.approvals import consume, new_approval, status, view
 from app.modules.pos.checkout import receipt
+from app.modules.pos.receivables import local_day
 from app.modules.pos.router import Key, execute, router
-from app.modules.pos.service import event, fail, find, live_session, method, movement, scoped
+from app.modules.pos.service import (
+    attach_financial_proof,
+    event,
+    fail,
+    financial_policy,
+    find,
+    live_session,
+    method,
+    movement,
+    scoped,
+    settlement_dates,
+)
 from app.shared.api import required
 from app.shared.documents import csv_export, pdf, xlsx_export
 from app.shared.files import download_file, store_file
@@ -100,8 +113,16 @@ def reverse(
     row = find(db, ctx, m.FinanceEntry, identifier)
 
     def save():
-        if row.original_id or db.scalar(select(m.FinanceEntry.id).filter_by(original_id=row.id)):
-            fail("El registro ya tiene una compensación.")
+        amount = compensation_amount(db, row, body)
+        policy = financial_policy(db, ctx.id)
+        approval = consume(
+            db,
+            ctx,
+            row,
+            "COMPENSATION",
+            body,
+            mandatory=policy.ledger_approval_required,
+        )
         session = (
             live_session(db, ctx, row.branch_id, body.cash_session_id, row.currency)
             if row.session_id
@@ -115,17 +136,88 @@ def reverse(
             currency=row.currency,
             kind=row.kind,
             original_id=row.id,
-            amount_minor=-row.amount_minor,
-            data={**row.data, "note": body.reason},
+            amount_minor=amount,
+            data={
+                **row.data,
+                "note": body.reason,
+                "compensation_type": "REVERSAL"
+                if abs(amount) == abs(row.amount_minor)
+                else "CORRECTION",
+                "approval_required": policy.ledger_approval_required,
+                "approval_id": approval.id if approval else None,
+                "reviewer_id": approval.reviewer_id if approval else None,
+                "direction": "IN" if amount > 0 else "OUT",
+            },
         )
         db.add(reversal)
         db.flush()
         if session:
             movement(db, ctx, session, "FINANCE_REVERSAL", reversal.amount_minor, reversal.id)
         event(db, request, ctx, row, "finance_reversed", reversal_id=reversal.id)
+        if approval:
+            event(
+                db,
+                request,
+                ctx,
+                reversal,
+                "compensation_applied",
+                approval_id=approval.id,
+                original_id=row.id,
+                amount_minor=amount,
+                version=approval.version,
+            )
         return reversal
 
     return execute(db, ctx, "finance_reverse", key, body, save, identifier)
+
+
+def compensation_amount(db, row, body):
+    if row.original_id or db.scalar(select(m.FinanceEntry.id).filter_by(original_id=row.id)):
+        fail("El registro ya tiene una compensación.")
+    amount = body.amount_minor or abs(row.amount_minor)
+    if amount > abs(row.amount_minor):
+        fail("La compensación supera el importe original.", 422)
+    if body.cash_session_id and not row.session_id:
+        fail("Una operación electrónica no puede compensarse en caja.", 422)
+    return amount if row.amount_minor < 0 else -amount
+
+
+@router.post("/finance/entries/{identifier}/compensation-request", status_code=201)
+def propose_compensation(
+    identifier: UUID,
+    body: s.Reverse,
+    db: DB,
+    request: Request,
+    key: Key,
+    ctx=authorize("expenses.manage"),
+):
+    row = find(db, ctx, m.FinanceEntry, identifier)
+
+    def save():
+        amount = compensation_amount(db, row, body)
+        if row.session_id:
+            live_session(db, ctx, row.branch_id, body.cash_session_id, row.currency)
+        existing = db.scalars(scoped(ctx, m.FinancialApproval).filter_by(finance_entry_id=row.id))
+        if any(status(item) in {"PENDING", "APPROVED"} for item in existing):
+            fail("Ya existe una solicitud vigente para este movimiento.")
+        approval = new_approval(
+            db,
+            ctx,
+            row,
+            "COMPENSATION",
+            body,
+            {
+                "amount_minor": amount,
+                "currency": row.currency,
+                "original_minor": row.amount_minor,
+                "reason": body.reason,
+                "kind": row.kind,
+            },
+        )
+        event(db, request, ctx, approval, "approval_requested", operation="COMPENSATION")
+        return view(approval)
+
+    return execute(db, ctx, "finance_compensation_request", key, body, save, identifier)
 
 
 def earnings_query(db, ctx, branch_id, own=False, tips=False):
@@ -179,6 +271,88 @@ def my_commissions(db: DB, branch_id: UUID, ctx=authorize("commissions.view_own"
     return earning_list(db, earnings_query(db, ctx, branch_id, own=True))
 
 
+@router.get("/commissions/my/statement")
+@router.get("/commissions/statement")
+def specialist_statement(
+    db: DB,
+    request: Request,
+    branch_id: UUID,
+    start: date,
+    end: date,
+    employee_id: UUID | None = None,
+    format: Literal["json", "pdf"] = "json",
+    ctx=Depends(tenant_context),
+):
+    own = "/my/" in request.url.path
+    require(db, ctx, "commissions.view_own" if own else "commissions.view_all")
+    if not start <= end <= start + timedelta(days=366):
+        fail("Selecciona un período de hasta un año.", 422)
+    branch = get_branch(db, ctx, branch_id)
+    if own:
+        worker = db.scalar(ctx.query(o.Employee).filter_by(membership_id=ctx.membership.id))
+    else:
+        worker = required(db.scalar(ctx.query(o.Employee).filter_by(id=str(employee_id))))
+    totals = defaultdict(lambda: {"COMMISSION": 0, "TIP": 0})
+    items = []
+    if worker:
+        settled_on = settlement_dates(db, ctx, branch.id)
+        query = scoped(ctx, m.Earning).filter_by(branch_id=branch.id, employee_id=worker.id)
+        for earning, sale, settlement in db.execute(
+            query.add_columns(m.Sale, m.Settlement)
+            .join(m.Sale, m.Sale.id == m.Earning.sale_id)
+            .outerjoin(m.Settlement, m.Settlement.id == m.Earning.settlement_id)
+        ):
+            kind = "TIP" if earning.kind == "TIP" else "COMMISSION"
+            rows = [(earning.created_at, earning.kind, earning.amount_minor, sale.code)]
+            if settlement and settlement.status == "CONFIRMED" and settlement.id in settled_on:
+                rows.append(
+                    (settled_on[settlement.id], "PAYOUT", -earning.amount_minor, settlement.id)
+                )
+            for instant, operation, amount, reference in rows:
+                day = local_day(instant, branch)
+                if day > end:
+                    continue
+                totals["closing"][kind] += amount
+                if day < start:
+                    totals["opening"][kind] += amount
+                else:
+                    items.append(
+                        {
+                            "date": day,
+                            "kind": kind,
+                            "operation": operation,
+                            "amount_minor": amount,
+                            "currency": earning.currency,
+                            "reference": reference,
+                        }
+                    )
+    items.sort(key=lambda row: (row["date"], row["reference"]))
+    if format == "pdf":
+        return pdf(
+            [
+                "Estado interno de comisiones y propinas",
+                worker.name if worker else "",
+                f"{branch.name} | {start} — {end}",
+                "Documento interno",
+                f"Saldo anterior {dict(totals['opening'])}",
+                f"Saldo final {dict(totals['closing'])}",
+                *[
+                    f"{row['date']} | {row['kind']} | {row['operation']} | {row['amount_minor']} centavos | {row['reference']}"
+                    for row in items
+                ],
+            ],
+            "estado-especialista",
+            letter=True,
+        )
+    return {
+        "employee": worker.name if worker else None,
+        "currency": ctx.tenant.currency,
+        "opening": totals["opening"],
+        "closing": totals["closing"],
+        "items": items,
+    }
+
+
 @router.get("/tips")
 def tips(db: DB, branch_id: UUID, ctx=authorize("tips.settle")):
     return earning_list(db, earnings_query(db, ctx, branch_id, tips=True))
@@ -195,6 +369,16 @@ def settlements(db: DB, branch_id: UUID, ctx=authorize("commissions.view_all")):
             .limit(100)
         )
     )
+
+
+@router.get("/commission-settlements/{identifier}/attachment")
+def settlement_attachment(identifier: UUID, db: DB, ctx=Depends(tenant_context)):
+    row = find(db, ctx, m.Settlement, identifier)
+    require(db, ctx, "tips.settle" if row.snapshot["tips"] else "commissions.view_all")
+    proof = required(
+        db.scalar(ctx.query(m.FinancialAttachment).filter_by(kind="SETTLEMENT", source_id=row.id))
+    )
+    return download_file(db, ctx.id, proof.file_id)
 
 
 @router.post("/commission-settlements", status_code=201)
@@ -239,6 +423,7 @@ def prepare(body: s.Settlement, db: DB, request: Request, key: Key, ctx=authoriz
         )
         db.add(row)
         db.flush()
+        attach_financial_proof(db, ctx, "SETTLEMENT", row.id, body.attachment)
         event(db, request, ctx, row, "settlement_prepared", amount_minor=total)
         return row
 

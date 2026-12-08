@@ -1510,6 +1510,53 @@ input[aria-invalid="true"] {
   min-width: 0;
   gap: 0.2rem;
 }
+.pos-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+  gap: 1rem;
+  align-items: start;
+}
+.pos-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.75rem;
+}
+.pos-tile-grid button {
+  min-height: 5rem;
+}
+.pos-receipt {
+  inline-size: min(100%, 80mm);
+  padding: 4mm;
+  color: #141416;
+  background: white;
+  overflow-wrap: anywhere;
+}
+@media screen and (max-width: 850px) {
+  .pos-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 2mm;
+  }
+  body:has(.pos-receipt) * {
+    visibility: hidden;
+  }
+  body .pos-receipt,
+  body .pos-receipt * {
+    visibility: visible;
+  }
+  body .pos-receipt {
+    position: absolute;
+    inset: 0 auto auto 0;
+    inline-size: 76mm;
+  }
+  body .pos-receipt .pos-print-control {
+    display: none;
+  }
+}
 .booking-card input[type="range"] {
   width: 100%;
   min-width: 0;
@@ -1546,4 +1593,23 @@ input[aria-invalid="true"] {
 .booking-form button:focus-visible {
   outline: 2px solid var(--accent, #b784f5);
   outline-offset: 2px;
+}
+.finance-metrics,
+.finance-charts {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
+
+.finance-charts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+}
+
+.finance-metrics dd {
+  margin: 0.25rem 0;
+  font-weight: 700;
+}
+
+.finance-charts > section {
+  min-width: 0;
 }

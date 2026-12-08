@@ -1,5 +1,22 @@
 # API REST
 
+La Fase 5.2 publica cotización y configuración POS, cambio versionado de precio, solicitud de compensación y revisión del cierre a través de las autorizaciones existentes. [Entrega de la Fase 5.2](FASE_5_2_ENTREGA.md)
+
+OpenAPI incorpora el dashboard, antigüedad, estados de cuenta, autorizaciones, ajustes, conciliación y comprobantes financieros. Las escrituras idempotentes se identifican con `Idempotency-Key`. [Dashboard](DASHBOARD_FINANCIERO.md) · [Autorizaciones](AUTORIZACIONES_FINANCIERAS.md) · [Conciliación](CONCILIACION_FINANCIERA.md)
+
+## Punto de venta y caja
+
+Las rutas bajo `/api/v1/tenant` usan sesión, permisos y alcance de sucursal. Las operaciones monetarias reciben `Idempotency-Key`. Los cambios de venta comprueban su versión.
+
+| Recurso | Rutas |
+| --- | --- |
+| Catálogo y configuración | `/pos/catalog`, `/pos/products`, `/pos/settings`, `/payment-methods` |
+| Ventas y anticipos | `/sales`, `/sales/{id}`, `/sales/from-appointment/{id}`, `/pos/pending-accounts` y las acciones de cobro, conciliación, suspensión, anulación y devolución |
+| Caja | `/cash-registers`, `/cash-sessions`, `/cash-transfers` |
+| Finanzas | `/receivables`, `/expenses`, `/other-income`, `/finance/entries/{id}/reverse` |
+| Liquidaciones | `/commissions`, `/commissions/my`, `/tips`, `/commission-settlements`, `/tip-settlements` |
+| Comprobantes y reportes | `/sales/{id}/receipt`, `/sales/{id}/receipts`, `/reports/{sales|cash|expenses|receivables|commissions|profitability}` |
+
 ## Estabilización de agenda
 
 - `WS /tenant/calendar/live?scope=tenant:sucursal&after=secuencia` envía invalidaciones autenticadas.

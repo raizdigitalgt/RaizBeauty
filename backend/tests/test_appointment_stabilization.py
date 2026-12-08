@@ -438,7 +438,7 @@ def test_public_package_is_explicit_and_restore_preserves_signals_and_outbox(
             restore_isolated(db.get(BackupRecord, backup.json()["id"]), tmp_path / "restore")[
                 "revision"
             ]
-            == "0012"
+            == "0015"
         )
     copy = create_engine("sqlite:///" + (tmp_path / "restore" / "restored.sqlite3").as_posix())
     try:

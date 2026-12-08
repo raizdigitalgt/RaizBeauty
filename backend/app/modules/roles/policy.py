@@ -91,6 +91,7 @@ CASHIER = {
     "tenant.sales.create",
     "tenant.sales.checkout",
     "tenant.sales.discount",
+    "tenant.sales.price.request",
     "tenant.cash_register.view",
     "tenant.cash_register.open",
     "tenant.cash_register.close",

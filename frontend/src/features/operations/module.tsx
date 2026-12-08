@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { Link as LinkIcon, Plus } from "lucide-react";
 import Link from "next/link";
+import { CustomerSales } from "@/features/pos/workspace";
+import { CustomerStatement } from "@/features/pos/insights";
 import { Button } from "@/components/ui/button";
 import { Empty, Skeleton } from "@/components/common";
 import { Dialog } from "@/components/ui/dialog";
@@ -657,12 +659,14 @@ function Customer({
   scope,
   can,
   setAction,
+  me,
 }: {
   row: RecordRow;
   close: () => void;
   scope: string;
   can: Can;
   setAction: SetAction;
+  me: Me;
 }) {
   const [tab, setTab] = useState("Información");
   const endpoint = "/tenant/customers/" + row.id;
@@ -838,7 +842,27 @@ function Customer({
         ) : (
           <Empty title="Historial no disponible para tu cuenta" />
         ))}
-      {["Historial de compras", "Fidelización"].includes(tab) && (
+      {tab === "Historial de compras" && can("sales.view") && (
+        <>
+          {can("receivables.view") && (me.branch_id || me.branches[0]) && (
+            <CustomerStatement
+              scope={scope}
+              id={row.id}
+              branch={me.branch_id ?? me.branches[0].id}
+              zone={
+                me.branches.find((item) => item.id === me.branch_id)
+                  ?.timezone ??
+                me.tenant?.timezone ??
+                "America/Guatemala"
+              }
+              permissions={me.permissions}
+            />
+          )}
+          <CustomerSales scope={scope} id={row.id} />
+        </>
+      )}
+      {(tab === "Fidelización" ||
+        (tab === "Historial de compras" && !can("sales.view"))) && (
         <Empty title="Disponible en una fase posterior" />
       )}
     </Dialog>
@@ -1726,6 +1750,7 @@ export function OperationsModule({
       )}
       {detail && route === "clientes" && (
         <Customer
+          me={me}
           row={detail}
           scope={scope}
           can={can}

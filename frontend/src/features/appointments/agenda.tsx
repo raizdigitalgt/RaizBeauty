@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
+import { AppointmentAccount } from "@/features/pos/workspace";
 import { CalendarDays, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog } from "@/components/ui/dialog";
@@ -1017,6 +1018,14 @@ function Detail({
           </ul>
         </details>
       )}
+      {row.status === "COMPLETED" &&
+        me.permissions.includes("tenant.sales.view") && (
+          <AppointmentAccount
+            scope={scope}
+            id={row.id}
+            canCreate={me.permissions.includes("tenant.sales.create")}
+          />
+        )}
       {communications.isEnabled && (
         <details>
           <summary>Comunicaciones</summary>

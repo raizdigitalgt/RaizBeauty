@@ -1,5 +1,11 @@
 # Roadmap
 
+La revisión 0015 amplía la edición de cuentas abiertas y la trazabilidad de los fondos. El estado de los criterios de cierre se mantiene en la [matriz financiera](MATRIZ_PRUEBAS_FINANCIERAS.md).
+
+La revisión 0014 incorpora el configurador POS y extiende las autorizaciones al cambio de precio, cierre de caja y libro financiero. [Entrega de la Fase 5.2](FASE_5_2_ENTREGA.md)
+
+La revisión 0013 incorpora controles y consultas de la Fase 5.1. El estado, alcance entregado y verificaciones figuran en [Entrega de la Fase 5.1](FASE_5_1_ENTREGA.md). La apertura de inventario se define en el [contrato de la Fase 6](CONTRATO_TECNICO_FASE_6.md).
+
 1. **Fase 1** — Arquitectura, aislamiento multitenant y multisucursal, identidad, permisos, paneles Dark Beauty, auditoría y portal público preparado.
 2. **Fase 2** — Administración comercial, planes, suscripciones, pagos, notificaciones de plataforma, soporte y respaldos.
 3. **Fase 3** — Catálogo de servicios, especialistas, horarios, clientes y recursos.
@@ -21,3 +27,5 @@ La Fase 3.1 incorpora edición de plantillas, copia transaccional de horarios, c
 La Fase 4 incorpora agenda, transacciones de citas, retenciones públicas, anticipos, lista de espera y eventos persistentes. [Entrega de la Fase 4](FASE_4_ENTREGA.md)
 
 La Fase 4.1 estabiliza ocupaciones solapadas, sincronización persistente, series, comunicaciones y reportes multisucursal. [Entrega de la Fase 4.1](FASE_4_1_ENTREGA.md)
+
+La Fase 5 incorpora cobro interno, caja, crédito, propinas, comisiones y comprobantes. [Entrega de la Fase 5](FASE_5_ENTREGA.md)
