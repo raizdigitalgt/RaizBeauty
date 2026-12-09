@@ -435,12 +435,53 @@ def kardex(
     ctx=authorize("inventory.view"),
 ):
     branch = get_branch(db, ctx, branch_id)
-    rows = db.scalars(
-        ledger_query(ctx, branch, warehouse_id, item_id, kind, start, end)
-        .offset(offset)
-        .limit(limit)
+    rows = list(
+        db.scalars(
+            ledger_query(ctx, branch, warehouse_id, item_id, kind, start, end)
+            .offset(offset)
+            .limit(limit)
+        )
     )
-    return [stock.details(row) for row in rows]
+    from app.modules.users.models import User
+
+    names = dict(
+        db.execute(
+            select(User.id, User.name).where(User.id.in_({row.actor_id for row in rows}))
+        ).all()
+    )
+    opening = db.scalar(ctx.query(m.Opening).filter_by(branch_id=branch.id))
+    lot_codes = dict(
+        db.execute(
+            ctx.query(m.Lot)
+            .with_only_columns(m.Lot.id, m.Lot.code)
+            .where(m.Lot.id.in_({row.lot_id for row in rows if row.lot_id}))
+        ).all()
+    )
+    warehouses = dict(
+        db.execute(
+            ctx.query(m.Warehouse)
+            .with_only_columns(m.Warehouse.id, m.Warehouse.name)
+            .filter_by(branch_id=branch.id)
+        ).all()
+    )
+    return [
+        {
+            **stock.details(row),
+            "recorded_at": row.created_at,
+            "effective_at": opening.confirmed_at
+            if opening and row.kind == "OPENING"
+            else row.created_at,
+            "actor_name": names.get(row.actor_id),
+            "warehouse": warehouses.get(row.warehouse_id),
+            "branch": branch.name,
+            "lot_code": lot_codes.get(row.lot_id),
+            "unit_cost_minor": (
+                (2000 * abs(row.value_minor) + abs(row.quantity_milli))
+                // (2 * abs(row.quantity_milli))
+            ),
+        }
+        for row in rows
+    ]
 
 
 @router.post(

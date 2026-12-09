@@ -15,3 +15,5 @@ sequenceDiagram
 ```
 
 La prueba de última unidad usa dos clientes y conexiones independientes. Espera un 200, un 409 y una sola salida.
+
+El conteo ciego captura la cantidad teórica en la misma transacción que la lectura física. La aplicación independiente revisa la versión y conserva movimientos posteriores. [Conteo ciego](CONTEO_CIEGO.md).

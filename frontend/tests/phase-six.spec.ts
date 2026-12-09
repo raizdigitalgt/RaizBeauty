@@ -112,6 +112,48 @@ test("abre inventario, vincula el producto POS y consulta existencias y Kardex",
   await expect(
     page.getByRole("heading", { name: "Kardex", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Reportes", exact: true }).click();
+  const cutoff = await page.evaluate(() => {
+    const instant = new Date(Date.now() + 60_000);
+    return new Date(instant.getTime() - instant.getTimezoneOffset() * 60_000)
+      .toISOString()
+      .slice(0, 16);
+  });
+  await page.getByLabel("Fecha de corte, hora del dispositivo").fill(cutoff);
+  await page.getByRole("button", { name: "Consultar reporte" }).click();
+  await expect(page.getByText(/Saldo 2 Unidad E2E/)).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "XLSX" }).click();
+  expect((await download).suggestedFilename()).toBe("historical.xlsx");
+
+  await page
+    .getByRole("button", { name: "Transferencias y conteos", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Conteo ciego", exact: true }).click();
+  const plan = page.getByRole("dialog", { name: "Preparar conteo ciego" });
+  await plan
+    .getByRole("combobox", { name: "Almacén", exact: true })
+    .selectOption({ label: "Almacén E2E" });
+  await plan
+    .getByRole("combobox", { name: "Producto o insumo" })
+    .selectOption({ label: "Producto de inventario E2E" });
+  await plan
+    .getByLabel("Motivo o referencia de verificación")
+    .fill("Conteo ciego de prueba");
+  await expect(plan.getByLabel("Cantidad contada")).toHaveCount(0);
+  await plan.getByRole("button", { name: "Confirmar", exact: true }).click();
+  await expect(plan).toBeHidden();
+  await page.getByRole("button", { name: "Guardar lecturas" }).click();
+  const reading = page.getByRole("dialog", {
+    name: "Guardar lectura de conteo",
+  });
+  await reading.getByLabel("Cantidad contada").fill("2");
+  await reading
+    .getByLabel("Motivo o referencia de verificación")
+    .fill("Dos unidades observadas");
+  await reading.getByRole("button", { name: "Confirmar", exact: true }).click();
+  await expect(reading).toBeHidden();
+  await expect(page.getByText("Diferencia", { exact: false })).toHaveCount(0);
 });
 
 test("recepción del salón carece de permisos de inventario", async ({

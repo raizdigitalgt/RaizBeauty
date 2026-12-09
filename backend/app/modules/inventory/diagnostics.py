@@ -3,8 +3,10 @@ from collections import Counter, defaultdict
 from sqlalchemy import select
 
 from app.database.base import utcnow
+from app.modules.appointments import models as appointment
 from app.modules.inventory import models as m
 from app.modules.inventory.vendor_returns import credit_minor
+from app.modules.pos import models as pos
 from app.modules.pos.reconciliation import reconcile_finance
 
 
@@ -93,6 +95,22 @@ def reconcile_inventory(db, tenant_id=None):
             flag("negative_stock", move)
 
     pending = []
+    reviews = defaultdict(list)
+    for event in events.values():
+        if event.action == "confirm":
+            reviews[event.document_id].append(event)
+    for doc in documents.values():
+        if doc.kind != "COUNT" or doc.status != "CONFIRMED":
+            continue
+        confirmations = reviews[doc.id]
+        if len(confirmations) != 1 or any(
+            event.actor_id in {doc.actor_id, doc.data.get("assignee_id")}
+            or event.version != doc.version
+            or event.tenant_id != doc.tenant_id
+            or event.branch_id != doc.branch_id
+            for event in confirmations
+        ):
+            flag("unauthorized_count_adjustment", doc)
     for row in documents.values():
         if row.kind != "TRANSFER":
             continue
@@ -131,7 +149,29 @@ def reconcile_inventory(db, tenant_id=None):
                 break
     returns = Counter()
     delivery_moves = {row.id: row for row in movements if row.kind == "DELIVERY"}
+    moves_by_origin = defaultdict(list)
+    for move in movements:
+        moves_by_origin[move.origin_id].append(move)
     for row in fulfillments.values():
+        if row.kind in {"DELIVERY", "POS_SERVICE"}:
+            line = db.get(pos.Line, row.source_id)
+            sale = db.get(pos.Sale, line.sale_id) if line else None
+            if not sale or (sale.tenant_id, sale.branch_id) != (row.tenant_id, row.branch_id):
+                flag("inventory_sale_origin_mismatch", row)
+        elif row.kind == "APPOINTMENT_SERVICE":
+            step = db.get(appointment.AppointmentService, row.source_id)
+            visit = db.get(appointment.Appointment, step.appointment_id) if step else None
+            if (
+                not visit
+                or step.status != "COMPLETED"
+                or (visit.tenant_id, visit.branch_id) != (row.tenant_id, row.branch_id)
+            ):
+                flag("inventory_service_origin_mismatch", row)
+        if row.kind != "PHYSICAL_RETURN" and row.snapshot.get("actual_minor") is not None:
+            if row.snapshot["actual_minor"] != -sum(
+                move.value_minor for move in moves_by_origin[row.id]
+            ):
+                flag("inventory_fulfillment_cost_mismatch", row)
         if row.snapshot.get("status") == "PENDING":
             pending.append({"kind": "pending_consumption", "id": row.id})
         if row.kind == "PHYSICAL_RETURN":

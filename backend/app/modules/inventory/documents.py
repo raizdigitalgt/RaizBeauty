@@ -1,8 +1,9 @@
 from typing import Literal
 
 from fastapi import HTTPException, Request
-from sqlalchemy import or_
+from sqlalchemy import or_, select
 
+from app.database.base import utcnow
 from app.dependencies.access import DB
 from app.modules.commercial.service import visible_permissions
 from app.modules.inventory import ledger as stock
@@ -10,9 +11,14 @@ from app.modules.inventory import models as m
 from app.modules.inventory import schemas as s
 from app.modules.inventory import workflows as flow
 from app.modules.inventory.router import Key, router, run, upsert
+from app.modules.operations.models import Policy
+from app.modules.operations.router import policy
 from app.modules.operations.service import all_branches, authorize, get_branch, require
 from app.modules.pos.models import FinancialAttachment
 from app.modules.pos.service import attach_financial_proof, live_session, movement
+from app.modules.roles.policy import member_roles, role_permissions
+from app.modules.tenants.models import TenantMembership
+from app.modules.users.models import User
 from app.shared.api import required
 from app.shared.files import download_file
 
@@ -44,11 +50,7 @@ def documents(branch_id: str, db: DB, ctx=authorize("inventory.view")):
     rows = db.scalars(
         statement.order_by(m.Document.created_at.desc(), m.Document.id.desc()).limit(200)
     )
-    return [
-        stock.details(row)
-        for row in rows
-        if not row.destination_branch_id or row.destination_branch_id in allowed
-    ]
+    return [flow.count_view(ctx, row) for row in rows if flow.may_read_count(ctx, row)]
 
 
 @router.get("/suppliers")
@@ -269,6 +271,43 @@ def create_transfer(
     return run(db, ctx, "transfer.create", key, body, execute)
 
 
+@router.post("/transfers/{identifier}/status/{action}")
+def transfer_state(
+    identifier: str,
+    action: Literal["submit", "approve", "reject"],
+    body: s.Confirmation,
+    key: Key,
+    db: DB,
+    request: Request,
+    ctx=authorize("inventory.transfer"),
+):
+    row = get_document(db, ctx, identifier, "TRANSFER")
+    if action != "submit":
+        require(db, ctx, "inventory.adjust")
+
+    def execute():
+        flow.check(row, body, {"DRAFT"} if action == "submit" else {"PENDING"})
+        if action != "submit":
+            flow.separate_reviewer(ctx, row)
+        state = {"submit": "PENDING", "approve": "APPROVED", "reject": "REJECTED"}[action]
+        flow.change(
+            db,
+            ctx,
+            request,
+            row,
+            action,
+            state,
+            row.data,
+            snapshot={
+                "note": body.note,
+                "reviewed_version": body.version,
+            },
+        )
+        return stock.details(row)
+
+    return run(db, ctx, "transfer." + action, key, body, execute, row.id)
+
+
 @router.post("/transfers/{identifier}/dispatch")
 def dispatch_transfer(
     identifier: str,
@@ -364,6 +403,75 @@ def resolve_transfer(
     return run(db, ctx, "transfer.resolve", key, body, execute, row.id)
 
 
+@router.get("/counts/policy")
+def count_policy(branch_id: str, db: DB, ctx=authorize("inventory.configure")):
+    branch = get_branch(db, ctx, branch_id)
+    row = policy(db, ctx.id, "branch:inventory:count:" + branch.id)
+    return row.data if row else s.CountPolicy()
+
+
+@router.put("/counts/policy")
+def save_count_policy(
+    branch_id: str,
+    body: s.CountPolicy,
+    key: Key,
+    db: DB,
+    request: Request,
+    ctx=authorize("inventory.configure"),
+):
+    branch = get_branch(db, ctx, branch_id)
+    name = "branch:inventory:count:" + branch.id
+    return run(
+        db,
+        ctx,
+        "count.policy",
+        key,
+        body,
+        lambda: upsert(
+            db,
+            ctx,
+            request,
+            Policy,
+            {"name": name, "data": body.model_dump()},
+            {"name": name},
+            "count.policy",
+        )["data"],
+        branch.id,
+    )
+
+
+def eligible_counters(db, ctx, branch_id):
+    from app.modules.inventory.automation import branch_recipients
+
+    candidates = branch_recipients(db, ctx.id, branch_id)
+    return {
+        member.user_id
+        for member in db.scalars(
+            ctx.query(TenantMembership).where(
+                TenantMembership.user_id.in_(candidates),
+            )
+        )
+        if "tenant.inventory.count"
+        in role_permissions(
+            db,
+            [role.id for role in member_roles(db, member)],
+            "TENANT",
+        )
+    }
+
+
+@router.get("/counts/assignees")
+def count_assignees(branch_id: str, db: DB, ctx=authorize("inventory.count")):
+    branch = get_branch(db, ctx, branch_id)
+    identifiers = eligible_counters(db, ctx, branch.id)
+    return [
+        {"id": row.id, "name": row.name}
+        for row in db.scalars(
+            select(User).where(User.id.in_(identifiers)).order_by(User.name, User.id)
+        )
+    ]
+
+
 @router.post("/counts")
 def create_count(
     body: s.CountInput, key: Key, db: DB, request: Request, ctx=authorize("inventory.count")
@@ -371,14 +479,63 @@ def create_count(
     def execute():
         wh = stock.warehouse(db, ctx, body.warehouse_id)
         stock.opening(db, ctx, wh.branch_id)
+        if body.assignee_id and body.assignee_id not in eligible_counters(db, ctx, wh.branch_id):
+            stock.conflict("El responsable debe poder realizar conteos en la sucursal.")
         values = body.model_dump(mode="json", exclude={"attachment"})
         values["has_attachment"] = bool(body.attachment)
         values["lines"] = flow.count_lines(db, ctx, wh, body.lines)
+        if body.mode == "BLIND":
+            for line in values["lines"]:
+                line.update(counted_milli=None, new_value_minor=0)
         result = flow.document(db, ctx, request, wh, "COUNT", values)
         attach_financial_proof(db, ctx, "INV_COUNT", result["id"], body.attachment)
-        return result
+        return flow.count_view(ctx, db.get(m.Document, result["id"]))
 
     return run(db, ctx, "count.create", key, body, execute)
+
+
+@router.put("/counts/{identifier}/readings")
+def capture_count(
+    identifier: str,
+    body: s.CountCapture,
+    key: Key,
+    db: DB,
+    request: Request,
+    ctx=authorize("inventory.count"),
+):
+    row = get_document(db, ctx, identifier, "COUNT")
+    if flow.count_actor(ctx, row) != ctx.identity.user.id:
+        raise HTTPException(403, "La captura corresponde al responsable asignado.")
+
+    def execute():
+        flow.check(row, body, {"DRAFT"})
+        wh = stock.warehouse(db, ctx, row.data["warehouse_id"], row.branch_id)
+        lines = [dict(line) for line in row.data["lines"]]
+        scope = {(line["item_id"], line["lot_code"]): line for line in lines}
+        readings = {(line.item_id, line.lot_code): line for line in body.readings}
+        if len(readings) != len(body.readings) or readings.keys() - scope.keys():
+            stock.conflict("Selecciona partidas distintas del alcance del conteo.")
+        now = utcnow().isoformat()
+        for identity, reading in readings.items():
+            entry = stock.item(db, ctx, reading.item_id, row.branch_id)
+            scope[identity].update(
+                **reading.model_dump(mode="json"),
+                captured_at=now,
+                expected_milli=flow.counted_stock(db, ctx, wh, entry, reading.lot_code),
+            )
+        flow.change(
+            db,
+            ctx,
+            request,
+            row,
+            "capture",
+            "DRAFT",
+            {**row.data, "lines": lines},
+            snapshot={"note": body.note, "partidas": len(readings)},
+        )
+        return flow.count_view(ctx, row)
+
+    return run(db, ctx, "count.capture", key, body, execute, row.id)
 
 
 @router.get("/attachments/{kind}/{identifier}")
@@ -419,13 +576,17 @@ def submit_count(
     ctx=authorize("inventory.count"),
 ):
     row = get_document(db, ctx, identifier, "COUNT")
+    if flow.count_actor(ctx, row) != ctx.identity.user.id:
+        raise HTTPException(403, "El cierre corresponde al responsable asignado.")
 
     def execute():
         flow.check(row, body, {"DRAFT"})
+        if any(line["counted_milli"] is None for line in row.data["lines"]):
+            stock.conflict("Completa la captura de todas las partidas.")
         flow.change(
             db, ctx, request, row, "submit", "PENDING", row.data, snapshot={"note": body.note}
         )
-        return stock.details(row)
+        return flow.count_view(ctx, row)
 
     return run(db, ctx, "count.submit", key, body, execute, row.id)
 
@@ -433,7 +594,7 @@ def submit_count(
 @router.post("/counts/{identifier}/confirm")
 def close_count(
     identifier: str,
-    body: s.Confirmation,
+    body: s.CountApproval,
     key: Key,
     db: DB,
     request: Request,

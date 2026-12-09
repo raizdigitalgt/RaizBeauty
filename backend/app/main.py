@@ -28,6 +28,9 @@ from app.modules.commercial import router as commercial
 from app.modules.communications import router as communications
 from app.modules.inventory import documents as inventory_documents  # noqa: F401
 from app.modules.inventory import fulfillment as inventory_fulfillment  # noqa: F401
+from app.modules.inventory import historical as inventory_historical  # noqa: F401
+from app.modules.inventory import payable_reports as inventory_payable_reports  # noqa: F401
+from app.modules.inventory import profitability as inventory_profitability  # noqa: F401
 from app.modules.inventory import reports as inventory_reports  # noqa: F401
 from app.modules.inventory import router as inventory
 from app.modules.inventory import vendor_returns as inventory_vendor_returns  # noqa: F401

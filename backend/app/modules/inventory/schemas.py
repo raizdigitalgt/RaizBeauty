@@ -140,6 +140,7 @@ class TransferInput(Input):
     destination_id: Identifier
     lines: list[QuantityLine] = Field(min_length=1, max_length=100)
     note: Reason
+    approval_required: bool = False
 
 
 class TransferReceipt(VersionInput):
@@ -165,6 +166,30 @@ class CountInput(Input):
     lines: list[CountLine] = Field(min_length=1, max_length=100)
     note: Reason
     attachment: Attachment | None = None
+    mode: Literal["NORMAL", "BLIND"] = "NORMAL"
+    cycle: bool = False
+    assignee_id: Identifier | None = None
+
+
+class CountReading(Input):
+    item_id: Identifier
+    lot_code: Reference | None = None
+    counted_milli: Amount
+    expires_on: date | None = None
+
+
+class CountCapture(VersionInput):
+    readings: list[CountReading] = Field(min_length=1, max_length=100)
+    note: Reason
+
+
+class CountApproval(Confirmation):
+    confirmed_values: dict[int, Amount] = Field(default_factory=dict, max_length=100)
+
+
+class CountPolicy(Input):
+    quantity_tolerance_milli: Amount | None = None
+    value_tolerance_minor: Amount | None = None
 
 
 class DeliveryInput(Input):

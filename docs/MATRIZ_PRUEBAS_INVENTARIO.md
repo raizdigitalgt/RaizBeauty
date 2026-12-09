@@ -48,3 +48,20 @@ Los resultados y el alcance de certificación figuran en [Entrega de la Fase 6](
 ## Cobertura del navegador
 
 El recorrido de inventario cubre alta de almacén y unidad, vínculo de un producto del POS, borrador y confirmación de apertura, consulta de existencias y Kardex, y consulta en viewport móvil. El segundo recorrido verifica que recepción del salón recibe una respuesta 403 y carece de enlace de inventario. Compras, devoluciones, pagos, consumos, lotes, transferencias y conteos cuentan con pruebas del backend indicadas arriba. Sus recorridos completos desde pantalla quedan pendientes.
+
+## Trazabilidad del cierre 6.1
+
+| Funcionalidad | Endpoint | Interfaz | Permiso | Verificación |
+| --- | --- | --- | --- | --- |
+| Conteo ciego | `counts`, `counts/{id}/readings`, `counts/{id}/confirm` | Transferencias y conteos | `inventory.count`, `inventory.adjust` | Captura sin valores teóricos, venta posterior, revisión independiente y doble aprobación concurrente |
+| Tolerancia de conteo | `counts/policy` | API de configuración | `inventory.configure` | Bloqueo sin evidencia para diferencias sobre tolerancia |
+| Corte histórico y valoración | `reports/historical` | Inventario → Reportes | `inventory.reports` | Reconstrucción del saldo anterior a una salida y costo promedio |
+| Consolidación | `reports/historical` con varias sucursales | Comparación en Reportes | `financial_reports.consolidated` | Total monetario por moneda, filtros de sucursal, rol limitado |
+| Exportaciones | `reports/historical/{format}`, `reports/kardex/{format}`, rentabilidad y estado de proveedor | Descarga desde reportes | `financial_reports.export_advanced` | XLSX numérico y filtro, contenido PDF y CSV, descarga en navegador |
+| Rentabilidad | `reports/profitability` | Reportes y Finanzas | `inventory.reports`, `finance.view` | Costo pendiente antes de entregar, margen real posterior, corte histórico reproducible |
+| Estado de proveedores | `reports/supplier-statement`, `payables/{id}/history` | Cuentas por pagar | `inventory.pay` | Factura y pago antes y después del corte |
+| Transferencia aprobada | `transfers/{id}/status/{acción}` | Solicitar y aprobar antes del despacho | `inventory.transfer`, `inventory.adjust` | Bloqueo de despacho prematuro y revisión independiente versionada |
+| Origen de Kardex | `kardex/{id}/origin` | Kardex e historial | `inventory.view` y permiso aplicable al origen | Origen y salida conservados de una transferencia |
+| Flujos restantes | Matriz de Fase 6 y criterios de cierre | Según flujo | Según flujo | Pendientes casos de servicios simultáneos, ajustes contra ventas y reprocesos del worker; recorrido de exportaciones y conteo ciego agregado |
+
+El reporte histórico se verificó en el navegador en el recorrido de apertura. La prueba descarga un XLSX y luego captura un conteo sin consultar la cantidad esperada. Las interfaces de compras, crédito, cobro y transferencia cuentan con cobertura por API; sus nuevos recorridos completos en navegador siguen pendientes.

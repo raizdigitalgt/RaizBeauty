@@ -17,6 +17,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { FinanceDashboard, ReceivableAging } from "@/features/pos/insights";
 import { SaleInventory } from "@/features/inventory/sale";
+import { InventoryReports } from "@/features/inventory/reports";
 import {
   ApprovalQueue,
   CashHistory,
@@ -325,6 +326,16 @@ export function FinancialWorkspace({
           )}
           {route === "finanzas" && (
             <div className="booking-form">
+              {me.permissions.includes("tenant.inventory.reports") &&
+                me.permissions.includes("tenant.finance.view") && (
+                  <InventoryReports
+                    scope={scope}
+                    me={me}
+                    warehouses={[]}
+                    items={[]}
+                    finance
+                  />
+                )}
               {me.permissions.includes("tenant.financial_reports.view") && (
                 <FinanceDashboard
                   scope={scope}

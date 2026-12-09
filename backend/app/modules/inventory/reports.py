@@ -3,7 +3,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.dependencies.access import DB
 from app.modules.commercial.service import visible_permissions
@@ -13,6 +13,7 @@ from app.modules.inventory import workflows as flow
 from app.modules.inventory.router import balances, router
 from app.modules.operations.service import authorize, get_branch, require
 from app.modules.pos import models as p
+from app.shared.api import required
 
 
 @router.get("/reports/replenishment")
@@ -177,6 +178,8 @@ def history(
         get_branch(db, ctx, row.destination_branch_id)
     if row.kind == "PURCHASE":
         require(db, ctx, "inventory.purchases")
+    if not flow.may_read_count(ctx, row):
+        required(None)
     events = list(
         db.scalars(
             ctx.query(m.DocumentEvent)
@@ -185,13 +188,39 @@ def history(
             .limit(limit)
         )
     )
+    movement_scopes = {row.branch_id, row.destination_branch_id} - {None}
     movements = db.scalars(
         ctx.query(m.StockMove)
-        .filter_by(branch_id=row.branch_id)
-        .where(m.StockMove.origin_id.in_([event.id for event in events]))
+        .where(
+            m.StockMove.branch_id.in_(movement_scopes),
+            or_(
+                m.StockMove.origin_id == row.id,
+                m.StockMove.origin_id.in_([event.id for event in events]),
+            ),
+        )
+        .order_by(m.StockMove.created_at, m.StockMove.id)
     )
+    document = flow.count_view(ctx, row)
+    if row.kind == "COUNT" and row.data.get("mode") == "BLIND" and document["data"] is not row.data:
+        return {"document": document, "events": [], "movements": []}
     return {
-        "document": stock.details(row),
+        "document": document,
         "events": [stock.details(event) for event in events],
         "movements": [stock.details(move) for move in movements],
     }
+
+
+@router.get("/kardex/{identifier}/origin")
+def movement_origin(identifier: str, db: DB, ctx=authorize("inventory.view")):
+    movement = stock.scoped(db, ctx, m.StockMove, identifier, branch=True)
+    if movement.kind == "OPENING":
+        row = stock.scoped(db, ctx, m.Opening, movement.origin_id, branch=True)
+        return {"kind": "OPENING", "id": row.id, "effective_on": row.effective_on}
+    if movement.kind in {"PURCHASE", "SUPPLIER_RETURN", "TRANSFER_IN"}:
+        event = required(db.scalar(ctx.query(m.DocumentEvent).filter_by(id=movement.origin_id)))
+        return {"kind": movement.kind, "origin": history(event.document_id, db, 100, ctx)}
+    if movement.kind in {"TRANSFER_OUT", "COUNT_IN", "COUNT_OUT"}:
+        return {"kind": movement.kind, "origin": history(movement.origin_id, db, 100, ctx)}
+    require(db, ctx, "inventory.fulfill")
+    row = stock.scoped(db, ctx, m.Fulfillment, movement.origin_id, branch=True)
+    return {"kind": row.kind, "origin": stock.details(row)}

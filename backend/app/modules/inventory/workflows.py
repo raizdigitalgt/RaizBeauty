@@ -190,7 +190,7 @@ def payable_view(db, row, today):
 
 
 def send_transfer(db, ctx, request, row, body):
-    check(row, body, {"DRAFT"})
+    check(row, body, {"APPROVED"} if row.data.get("approval_required") else {"DRAFT", "APPROVED"})
     data = dict(row.data)
     wh = stock.warehouse(db, ctx, data["warehouse_id"], row.branch_id)
     target = stock.warehouse(db, ctx, data["destination_id"], row.destination_branch_id)
@@ -303,17 +303,85 @@ def counted_stock(db, ctx, wh, entry, lot_code):
     return 0
 
 
+def count_actor(ctx, row):
+    return row.data.get("assignee_id") or row.actor_id
+
+
+def may_read_count(ctx, row):
+    return (
+        row.kind != "COUNT"
+        or row.data.get("mode") != "BLIND"
+        or ctx.identity.user.id in {row.actor_id, count_actor(ctx, row)}
+        or (row.status in {"PENDING", "CONFIRMED"} and "tenant.inventory.adjust" in ctx.permissions)
+    )
+
+
+def count_view(ctx, row):
+    if row.kind != "COUNT" or row.data.get("mode") != "BLIND":
+        return stock.details(row)
+    if (
+        row.status in {"PENDING", "CONFIRMED"}
+        and "tenant.inventory.adjust" in ctx.permissions
+        and ctx.identity.user.id not in {row.actor_id, count_actor(ctx, row)}
+    ):
+        return stock.details(row)
+    return {
+        **stock.details(row),
+        "data": {
+            **row.data,
+            "lines": [
+                {
+                    key: line.get(key)
+                    for key in (
+                        "item_id",
+                        "lot_code",
+                        "expires_on",
+                        "counted_milli",
+                        "captured_at",
+                    )
+                }
+                for line in row.data["lines"]
+            ],
+        },
+    }
+
+
 def confirm_count(db, ctx, request, row, body):
+    from app.modules.operations.router import policy
+
     check(row, body, {"PENDING"})
     separate_reviewer(ctx, row)
+    if count_actor(ctx, row) == ctx.identity.user.id:
+        stock.conflict("El responsable del conteo requiere un supervisor independiente.")
     stock.opening(db, ctx, row.branch_id)
     wh = stock.warehouse(db, ctx, row.data["warehouse_id"], row.branch_id)
+    config = policy(db, ctx.id, "branch:inventory:count:" + row.branch_id)
+    settings = s.CountPolicy.model_validate(config.data) if config else s.CountPolicy()
     for index, line in enumerate(row.data["lines"]):
         entry = stock.item(db, ctx, line["item_id"], row.branch_id)
         current = counted_stock(db, ctx, wh, entry, line["lot_code"])
-        if line["expected_milli"] != current:
+        if not line.get("captured_at") and line["expected_milli"] != current:
             stock.conflict("Las existencias cambiaron durante el conteo. Registra un nuevo conteo.")
-        delta = line["counted_milli"] - current
+        delta = line["counted_milli"] - line["expected_milli"]
+        if current + delta < 0:
+            stock.conflict("El ajuste excede las existencias actuales. Realiza un reconteo.")
+        value = getattr(body, "confirmed_values", {}).get(index, line["new_value_minor"])
+        estimated_value = value if delta > 0 else 0
+        if delta < 0:
+            quantity, cost = stock.totals(db, wh, entry.id)
+            if quantity:
+                estimated_value = (2 * -delta * cost + quantity) // (2 * quantity)
+        if not row.data.get("has_attachment") and (
+            settings.quantity_tolerance_milli is not None
+            and abs(delta) > settings.quantity_tolerance_milli
+            or settings.value_tolerance_minor is not None
+            and estimated_value > settings.value_tolerance_minor
+        ):
+            stock.conflict(
+                "La diferencia supera la tolerancia y requiere evidencia adjunta al conteo."
+            )
+        if delta > 0 and row.data.get("mode") == "BLIND" and index not in body.confirmed_values:
+            stock.conflict("El supervisor debe documentar el valor del sobrante.")
         if delta > 0:
             stock.receive(
                 db,
@@ -322,7 +390,7 @@ def confirm_count(db, ctx, request, row, body):
                 s.ValuedLine(
                     item_id=entry.id,
                     quantity_milli=delta,
-                    value_minor=line["new_value_minor"],
+                    value_minor=value,
                     lot_code=line["lot_code"],
                     expires_on=line["expires_on"],
                 ),
@@ -346,5 +414,18 @@ def confirm_count(db, ctx, request, row, body):
                 exact_lot=True,
                 allow_blocked=True,
             )
-    change(db, ctx, request, row, "confirm", "CONFIRMED", row.data, snapshot={"note": body.note})
-    return stock.details(row)
+    change(
+        db,
+        ctx,
+        request,
+        row,
+        "confirm",
+        "CONFIRMED",
+        row.data,
+        snapshot={
+            "note": body.note,
+            "approved_version": body.version,
+            "confirmed_values": getattr(body, "confirmed_values", {}),
+        },
+    )
+    return count_view(ctx, row)

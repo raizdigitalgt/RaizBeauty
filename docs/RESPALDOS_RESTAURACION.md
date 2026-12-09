@@ -32,3 +32,5 @@ Desde **Configuración → Mantenimiento** puede habilitarse un respaldo diario 
 ## Inventario y restauración aislada
 
 El respaldo SQLite incluye las entidades de inventario y la revisión de Alembic. Tras restaurar en un directorio aislado, comprueba `PRAGMA integrity_check`, `PRAGMA foreign_key_check` y ejecuta los diagnósticos financieros y de inventario apuntando a la copia restaurada.
+
+La revisión `0017_inventory_close` agrega un índice de consulta. Comprueba integridad y referencias en la copia restaurada, y compara cantidades y costos firmados con los originales.

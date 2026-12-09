@@ -172,3 +172,21 @@ Swagger UI enumera estas operaciones en el grupo Inventario. Las transacciones q
 | GET | `/api/v1/tenant/inventory/documents/{identifier}/history` |
 | POST | `/api/v1/tenant/inventory/purchases/{identifier}/returns` |
 | POST | `/api/v1/tenant/inventory/purchases/{identifier}/supplier-credits` |
+
+## Operaciones nuevas de la Fase 6.1
+
+| Método | Ruta |
+| --- | --- |
+| POST | `/api/v1/tenant/inventory/transfers/{identifier}/status/{action}` |
+| GET, PUT | `/api/v1/tenant/inventory/counts/policy` |
+| GET | `/api/v1/tenant/inventory/counts/assignees` |
+| PUT | `/api/v1/tenant/inventory/counts/{identifier}/readings` |
+| GET | `/api/v1/tenant/inventory/reports/historical` |
+| POST | `/api/v1/tenant/inventory/reports/historical/{format}` |
+| POST | `/api/v1/tenant/inventory/reports/kardex/{format}` |
+| GET | `/api/v1/tenant/inventory/payables/{identifier}/history` |
+| GET | `/api/v1/tenant/inventory/reports/supplier-statement` |
+| POST | `/api/v1/tenant/inventory/reports/supplier-statement/{format}` |
+| GET | `/api/v1/tenant/inventory/reports/profitability` |
+| POST | `/api/v1/tenant/inventory/reports/profitability/{format}` |
+| GET | `/api/v1/tenant/inventory/kardex/{identifier}/origin` |

@@ -13,6 +13,8 @@ import {
 import { toast } from "sonner";
 import { amount, dateKey } from "@/features/appointments/shared";
 import { message, workspaceApi, type Me } from "@/lib/api";
+import { InventoryReports } from "./reports";
+import { InventoryHistory } from "./history";
 import {
   InventoryDialog,
   quantity,
@@ -76,6 +78,15 @@ type Move = {
   quantity_milli: number;
   value_minor: number;
   balance_milli: number;
+  balance_minor: number;
+  effective_at: string;
+  recorded_at: string;
+  unit_cost_minor: number;
+  actor_name: string | null;
+  warehouse: string;
+  branch: string;
+  lot_code: string | null;
+  origin_id: string;
   currency: string;
 };
 type Summary = {
@@ -111,8 +122,21 @@ type Document = {
   kind: string;
   status: string;
   version: number;
+  actor_id: string;
   destination_branch_id?: string;
-  data: { note: string };
+  data: {
+    note: string;
+    mode?: string;
+    approval_required?: boolean;
+    assignee_id?: string;
+    lines?: {
+      item_id: string;
+      lot_code?: string;
+      expires_on?: string;
+      counted_milli: number | null;
+      expected_milli?: number;
+    }[];
+  };
 };
 type Supplier = Option & {
   code: string;
@@ -141,6 +165,12 @@ type Fulfillment = {
     reason?: string;
     estimated_minor?: number;
     actual_minor?: number;
+    recipe?: {
+      material_id: string;
+      item_id: string | null;
+      quantity_milli: number;
+    }[];
+    actual_milli?: number[];
   };
 };
 
@@ -217,6 +247,10 @@ export function InventoryWorkspace({
   route: string;
 }) {
   const [action, setAction] = useState<Action>();
+  const [history, setHistory] = useState<{
+    id: string;
+    target: "document" | "payable";
+  }>();
   const [pane, setPane] = useState("stock");
   const [filters, setFilters] = useState({
     warehouse_id: "",
@@ -233,6 +267,15 @@ export function InventoryWorkspace({
   const id = branch?.id ?? "";
   const today = dateKey(branch?.timezone ?? "America/Guatemala");
   const search = new URLSearchParams({ branch_id: id }).toString();
+  const cash = useQuery({
+    queryKey: ["inventory", scope, "cash", id],
+    queryFn: () =>
+      workspaceApi<Option[]>(scope, "/tenant/cash-sessions/current?" + search),
+    enabled:
+      !!id &&
+      route === "cuentas-por-pagar" &&
+      me.permissions.includes("tenant.cash_register.movements.create"),
+  });
   const kardexParams = new URLSearchParams(search);
   Object.entries(filters)
     .filter(([, value]) => value)
@@ -294,6 +337,13 @@ export function InventoryWorkspace({
   );
   const activeWarehouses = (warehouses.data ?? []).filter((wh) => wh.active);
   const localWarehouses = activeWarehouses.filter((wh) => wh.branch_id === id);
+  const counters = useInventory<Option[]>(
+    scope,
+    "counts/assignees?" + search,
+    Boolean(
+      id && allowed("count") && route === "inventario" && pane === "documents",
+    ),
+  );
   const items = (catalog.data?.items ?? []).map((item) =>
     option(
       item.id,
@@ -342,10 +392,13 @@ export function InventoryWorkspace({
   const stateAction = (title: string, path: string, version: number) =>
     setAction({ title, path, fields: [note], values: { version } });
 
-  async function exportKardex() {
+  async function exportKardex(format: string) {
     try {
       const response = await fetch(
-        "/api/v1/tenant/inventory/reports/kardex.csv?" + kardexParams,
+        "/api/v1/tenant/inventory/reports/kardex/" +
+          format +
+          "?" +
+          kardexParams,
         {
           method: "POST",
           headers: { "X-Raiz-Workspace": scope, "X-Raiz-Request": "1" },
@@ -355,7 +408,7 @@ export function InventoryWorkspace({
       const url = URL.createObjectURL(await response.blob());
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = "kardex.csv";
+      anchor.download = "kardex." + format;
       anchor.click();
       URL.revokeObjectURL(url);
     } catch {
@@ -450,7 +503,10 @@ export function InventoryWorkspace({
               ["kardex", "Kardex"],
               ["documents", "Transferencias y conteos"],
               ...(allowed("reports")
-                ? [["summary", "Resumen de inventario"]]
+                ? [
+                    ["summary", "Resumen de inventario"],
+                    ["reports", "Reportes"],
+                  ]
                 : []),
               ...(allowed("fulfill")
                 ? [["fulfillments", "Consumos y entregas"]]
@@ -467,6 +523,14 @@ export function InventoryWorkspace({
               </button>
             ))}
           </nav>
+          {pane === "reports" && (
+            <InventoryReports
+              scope={scope}
+              me={me}
+              warehouses={activeWarehouses}
+              items={items}
+            />
+          )}
           {pane === "summary" && (
             <section className="panel booking-form">
               <h2>Resumen de inventario</h2>
@@ -814,13 +878,19 @@ export function InventoryWorkspace({
                 me.permissions.includes(
                   "tenant.financial_reports.export_advanced",
                 ) && (
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={exportKardex}
-                  >
-                    <Download size={16} aria-hidden /> Descargar CSV
-                  </button>
+                  <div className="pos-actions">
+                    {["csv", "xlsx", "pdf"].map((format) => (
+                      <button
+                        type="button"
+                        key={format}
+                        className="button"
+                        onClick={() => void exportKardex(format)}
+                      >
+                        <Download size={16} aria-hidden /> Descargar{" "}
+                        {format.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
                 )}
               {kardex.data?.length === 0 && (
                 <p className="muted">Sin movimientos.</p>
@@ -837,6 +907,35 @@ export function InventoryWorkspace({
                     {quantity(move.quantity_milli)} ·{" "}
                     {amount(move.value_minor, move.currency)} · Saldo{" "}
                     {quantity(move.balance_milli)}
+                    <p>
+                      {move.branch} · {move.warehouse}
+                      {move.lot_code ? " · Lote " + move.lot_code : ""} ·{" "}
+                      {move.actor_name}
+                    </p>
+                    <p>
+                      Fecha efectiva{" "}
+                      {new Date(move.effective_at).toLocaleString("es-GT")} ·
+                      Registro{" "}
+                      {new Date(move.recorded_at).toLocaleString("es-GT")}
+                    </p>
+                    <p>
+                      Costo unitario{" "}
+                      {amount(move.unit_cost_minor, move.currency)} · Valor
+                      acumulado {amount(move.balance_minor, move.currency)}
+                    </p>
+                    {["TRANSFER_OUT", "COUNT_IN", "COUNT_OUT"].includes(
+                      move.kind,
+                    ) && (
+                      <button
+                        type="button"
+                        className="button"
+                        onClick={() =>
+                          setHistory({ id: move.origin_id, target: "document" })
+                        }
+                      >
+                        Consultar origen
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -878,6 +977,15 @@ export function InventoryWorkspace({
                   {row.snapshot.actual_minor !== undefined && (
                     <span>Real {amount(row.snapshot.actual_minor)}</span>
                   )}
+                  {row.snapshot.recipe?.map((part, index) => (
+                    <p key={index}>
+                      {items.find((item) => item.id === part.item_id)?.name ??
+                        "Material"}{" "}
+                      · Estimado {quantity(part.quantity_milli)}
+                      {row.snapshot.actual_milli?.[index] !== undefined &&
+                        " · Real " + quantity(row.snapshot.actual_milli[index])}
+                    </p>
+                  ))}
                   {row.snapshot.status === "PENDING" && (
                     <>
                       <p>
@@ -891,7 +999,39 @@ export function InventoryWorkspace({
                           setAction({
                             title: "Registrar consumo",
                             path: "consumptions/" + row.id + "/record",
-                            fields: [warehouse, note],
+                            fields: [
+                              warehouse,
+                              note,
+                              ...(allowed("adjust")
+                                ? (row.snapshot.recipe ?? []).map(
+                                    (part, index) => ({
+                                      ...number(
+                                        String(index),
+                                        "Cantidad real · " +
+                                          (items.find(
+                                            (item) => item.id === part.item_id,
+                                          )?.name ?? "Material " + (index + 1)),
+                                        "quantity",
+                                        0,
+                                      ),
+                                      optional: true,
+                                    }),
+                                  )
+                                : []),
+                            ],
+                            serialize: ({
+                              warehouse_id,
+                              note,
+                              ...actual_milli
+                            }) => ({
+                              warehouse_id,
+                              note,
+                              actual_milli: Object.fromEntries(
+                                Object.entries(actual_milli).filter(
+                                  ([, value]) => value !== undefined,
+                                ),
+                              ),
+                            }),
                           })
                         }
                       >
@@ -1013,6 +1153,7 @@ export function InventoryWorkspace({
                     setAction({
                       title: "Nueva transferencia",
                       path: "transfers",
+                      values: { approval_required: true },
                       fields: [
                         warehouse,
                         select(
@@ -1046,7 +1187,21 @@ export function InventoryWorkspace({
                       title: "Nuevo conteo",
                       attachmentLabel: "Evidencia del conteo",
                       path: "counts",
-                      fields: [warehouse, note],
+                      fields: [
+                        warehouse,
+                        select(
+                          "assignee_id",
+                          "Responsable",
+                          counters.data ?? [],
+                          true,
+                        ),
+                        {
+                          name: "cycle",
+                          label: "Conteo cíclico",
+                          type: "checkbox",
+                        },
+                        note,
+                      ],
                       lines: [
                         itemFields[0],
                         itemFields[3],
@@ -1071,6 +1226,44 @@ export function InventoryWorkspace({
                   <Plus size={16} aria-hidden /> Conteo físico
                 </button>
               )}
+              {route === "inventario" && allowed("count") && (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() =>
+                    setAction({
+                      title: "Preparar conteo ciego",
+                      path: "counts",
+                      attachmentLabel: "Evidencia del conteo",
+                      fields: [
+                        warehouse,
+                        select(
+                          "assignee_id",
+                          "Responsable",
+                          counters.data ?? [],
+                          true,
+                        ),
+                        {
+                          name: "cycle",
+                          label: "Conteo cíclico",
+                          type: "checkbox",
+                        },
+                        note,
+                      ],
+                      lines: [itemFields[0], itemFields[3], itemFields[4]],
+                      values: { mode: "BLIND" },
+                      serialize: ({ lines, ...values }) => ({
+                        ...values,
+                        lines: (lines as Record<string, unknown>[]).map(
+                          (line) => ({ ...line, counted_milli: 0 }),
+                        ),
+                      }),
+                    })
+                  }
+                >
+                  Conteo ciego
+                </button>
+              )}
             </div>
             {documents.data
               ?.filter(
@@ -1084,17 +1277,142 @@ export function InventoryWorkspace({
                       ? "transfers/"
                       : "counts/") + row.id;
                 const isPurchase = row.kind === "PURCHASE";
+                const isCounter =
+                  (row.data.assignee_id || row.actor_id) === me.user.id;
+                const isBlind =
+                  row.kind === "COUNT" && row.data.mode === "BLIND";
+                const blindLines = row.data.lines ?? [];
                 return (
                   <article className="notice booking-form" key={row.id}>
                     <strong>
                       {labels[row.kind]} · {labels[row.status]}
                     </strong>
                     <span>{row.data.note}</span>
+                    {isBlind && (
+                      <ul className="booking-list">
+                        {blindLines.map((line) => (
+                          <li key={line.item_id + (line.lot_code ?? "")}>
+                            {items.find((item) => item.id === line.item_id)
+                              ?.name ?? line.item_id}
+                            {line.lot_code && " · " + line.lot_code}
+                            {" · "}
+                            {line.counted_milli === null
+                              ? "Pendiente de captura"
+                              : quantity(line.counted_milli)}
+                            {line.expected_milli !== undefined &&
+                              line.counted_milli !== null &&
+                              " · Diferencia " +
+                                quantity(
+                                  line.counted_milli - line.expected_milli,
+                                )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     <div className="pos-actions">
+                      <button
+                        type="button"
+                        className="button"
+                        onClick={() =>
+                          setHistory({ id: row.id, target: "document" })
+                        }
+                      >
+                        Historial
+                      </button>
+                      {row.kind === "TRANSFER" &&
+                        row.data.approval_required &&
+                        row.status === "DRAFT" &&
+                        allowed("transfer") && (
+                          <button
+                            type="button"
+                            className="button"
+                            onClick={() =>
+                              stateAction(
+                                "Solicitar aprobación",
+                                path + "/status/submit",
+                                row.version,
+                              )
+                            }
+                          >
+                            Solicitar aprobación
+                          </button>
+                        )}
+                      {row.kind === "TRANSFER" &&
+                        row.status === "PENDING" &&
+                        row.actor_id !== me.user.id &&
+                        allowed("adjust") && (
+                          <button
+                            type="button"
+                            className="button"
+                            onClick={() =>
+                              stateAction(
+                                "Aprobar transferencia",
+                                path + "/status/approve",
+                                row.version,
+                              )
+                            }
+                          >
+                            Aprobar transferencia
+                          </button>
+                        )}
+                      {isBlind &&
+                        row.status === "DRAFT" &&
+                        isCounter &&
+                        allowed("count") && (
+                          <button
+                            type="button"
+                            className="button"
+                            onClick={() =>
+                              setAction({
+                                title: "Guardar lectura de conteo",
+                                path: path + "/readings",
+                                method: "PUT",
+                                fields: [note],
+                                values: { version: row.version },
+                                lines: [
+                                  itemFields[0],
+                                  itemFields[3],
+                                  itemFields[4],
+                                  number(
+                                    "counted_milli",
+                                    "Cantidad contada",
+                                    "quantity",
+                                    0,
+                                  ),
+                                ],
+                                initialLines: blindLines.map(
+                                  ({
+                                    item_id,
+                                    lot_code,
+                                    expires_on,
+                                    counted_milli,
+                                  }) => ({
+                                    item_id,
+                                    lot_code,
+                                    expires_on,
+                                    counted_milli,
+                                  }),
+                                ),
+                                serialize: ({ lines, ...values }) => ({
+                                  ...values,
+                                  readings: lines,
+                                }),
+                              })
+                            }
+                          >
+                            Guardar lecturas
+                          </button>
+                        )}
                       {row.status === "DRAFT" &&
                         (isPurchase
                           ? allowed("purchases")
-                          : row.kind === "COUNT" && allowed("count")) && (
+                          : row.kind === "COUNT" &&
+                            allowed("count") &&
+                            isCounter &&
+                            (!isBlind ||
+                              blindLines.every(
+                                (line) => line.counted_milli !== null,
+                              ))) && (
                           <button
                             type="button"
                             className="button"
@@ -1190,7 +1508,9 @@ export function InventoryWorkspace({
                           </button>
                         )}
                       {row.kind === "TRANSFER" &&
-                        row.status === "DRAFT" &&
+                        (row.status === "APPROVED" ||
+                          (row.status === "DRAFT" &&
+                            !row.data.approval_required)) &&
                         allowed("transfer") && (
                           <button
                             type="button"
@@ -1265,17 +1585,52 @@ export function InventoryWorkspace({
                         )}
                       {row.kind === "COUNT" &&
                         row.status === "PENDING" &&
+                        row.actor_id !== me.user.id &&
+                        !isCounter &&
                         allowed("adjust") && (
                           <button
                             type="button"
                             className="button"
-                            onClick={() =>
-                              stateAction(
-                                "Confirmar conteo",
-                                path + "/confirm",
-                                row.version,
-                              )
-                            }
+                            onClick={() => {
+                              const excess = blindLines.flatMap(
+                                (line, index) =>
+                                  line.counted_milli !== null &&
+                                  line.expected_milli !== undefined &&
+                                  line.counted_milli > line.expected_milli
+                                    ? [
+                                        {
+                                          index,
+                                          label:
+                                            items.find(
+                                              (item) =>
+                                                item.id === line.item_id,
+                                            )?.name ?? line.item_id,
+                                        },
+                                      ]
+                                    : [],
+                              );
+                              setAction({
+                                title: "Confirmar conteo",
+                                path: path + "/confirm",
+                                values: { version: row.version },
+                                fields: [
+                                  note,
+                                  ...excess.map((line) =>
+                                    number(
+                                      String(line.index),
+                                      "Valor del sobrante · " + line.label,
+                                      "money",
+                                      0,
+                                    ),
+                                  ),
+                                ],
+                                serialize: ({
+                                  note,
+                                  version,
+                                  ...confirmed_values
+                                }) => ({ note, version, confirmed_values }),
+                              });
+                            }}
                           >
                             Confirmar ajuste
                           </button>
@@ -1384,48 +1739,77 @@ export function InventoryWorkspace({
         </section>
       )}
       {route === "cuentas-por-pagar" && id && (
-        <section className="panel booking-form">
-          <h2>Cuentas por pagar</h2>
-          {payables.data?.length === 0 && (
-            <p className="muted">Sin cuentas pendientes de proveedores.</p>
-          )}
-          {payables.data?.map((row) => (
-            <article className="notice booking-form" key={row.id}>
-              <strong>
-                Factura {row.invoice} · {labels[row.status]}
-              </strong>
-              <span>
-                Saldo {amount(row.balance_minor, row.currency)} · Vence{" "}
-                {row.due_on} ·{" "}
-                {row.aging === "CURRENT" ? "Al día" : row.aging + " días"}
-              </span>
-              {row.balance_minor > 0 && (
+        <section className="booking-form">
+          <InventoryReports
+            scope={scope}
+            me={me}
+            warehouses={[]}
+            items={[]}
+            supplier
+          />
+          <section className="panel booking-form">
+            <h2>Cuentas por pagar</h2>
+            {payables.data?.length === 0 && (
+              <p className="muted">Sin cuentas pendientes de proveedores.</p>
+            )}
+            {payables.data?.map((row) => (
+              <article className="notice booking-form" key={row.id}>
+                <strong>
+                  Factura {row.invoice} · {labels[row.status]}
+                </strong>
+                <span>
+                  Saldo {amount(row.balance_minor, row.currency)} · Vence{" "}
+                  {row.due_on} ·{" "}
+                  {row.aging === "CURRENT" ? "Al día" : row.aging + " días"}
+                </span>
                 <button
                   type="button"
                   className="button"
-                  onClick={() =>
-                    setAction({
-                      title: "Registrar pago de proveedor",
-                      attachmentLabel: "Comprobante de pago",
-                      path: "payables/" + row.id + "/payments",
-                      fields: [
-                        number("amount_minor", "Importe", "money", 0.01),
-                        select("method", "Método", [
-                          option("TRANSFER", "Transferencia"),
-                          option("CARD", "Tarjeta"),
-                          option("CHECK", "Cheque"),
-                          option("EXTERNAL_CASH", "Efectivo externo"),
-                        ]),
-                        { name: "reference", label: "Referencia del pago" },
-                      ],
-                    })
-                  }
+                  onClick={() => setHistory({ id: row.id, target: "payable" })}
                 >
-                  Registrar pago
+                  Historial de pagos
                 </button>
-              )}
-            </article>
-          ))}
+                {row.balance_minor > 0 && (
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() =>
+                      setAction({
+                        title: "Registrar pago de proveedor",
+                        attachmentLabel: "Comprobante de pago",
+                        path: "payables/" + row.id + "/payments",
+                        fields: [
+                          number("amount_minor", "Importe", "money", 0.01),
+                          select("method", "Método", [
+                            option("TRANSFER", "Transferencia"),
+                            option("CARD", "Tarjeta"),
+                            option("CHECK", "Cheque"),
+                            option("EXTERNAL_CASH", "Efectivo externo"),
+                            ...(cash.data?.length
+                              ? [option("CASH", "Efectivo de caja")]
+                              : []),
+                          ]),
+                          ...(cash.data?.length
+                            ? [
+                                select(
+                                  "cash_session_id",
+                                  "Caja abierta",
+                                  cash.data,
+                                  true,
+                                ),
+                              ]
+                            : []),
+                          { name: "reference", label: "Referencia del pago" },
+                        ],
+                      })
+                    }
+                  >
+                    Registrar pago
+                  </button>
+                )}
+              </article>
+            ))}
+          </section>
         </section>
       )}
       {action && (
@@ -1434,6 +1818,15 @@ export function InventoryWorkspace({
           action={action}
           close={() => setAction(undefined)}
           saved={save}
+        />
+      )}
+      {history && (
+        <InventoryHistory
+          scope={scope}
+          {...history}
+          close={() => setHistory(undefined)}
+          permissions={me.permissions}
+          setAction={setAction}
         />
       )}
     </section>

@@ -79,6 +79,7 @@ class StockMove(Base, Entity, Scope):
     __table_args__ = (
         UniqueConstraint("tenant_id", "event_key"),
         Index("ix_inventory_movements_stock", "tenant_id", "warehouse_id", "item_id", "lot_id"),
+        Index("ix_inventory_movements_history", "tenant_id", "branch_id", "created_at", "id"),
         CheckConstraint(
             "(quantity_milli > 0 AND value_minor >= 0) OR "
             "(quantity_milli < 0 AND value_minor <= 0)",

@@ -12,12 +12,14 @@ def attachment(data, media, name):
     )
 
 
-def pdf(lines, name, *, letter=False, inline=False, thermal=False):
+def pdf(lines, name, *, letter=False, inline=False, thermal=False, report_header=()):
     from textwrap import wrap
 
     if thermal:
         lines = [segment for line in lines for segment in (wrap(str(line), 33) or [""])]
-    capacity = 32 if thermal else 38
+    if report_header:
+        lines = [segment for line in lines for segment in (wrap(str(line), 104) or [""])]
+    capacity = (32 if thermal else 38) - (len(report_header) + 1 if report_header else 0)
     chunks = [lines[i : i + capacity] for i in range(0, len(lines), capacity)] or [[]]
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -25,13 +27,15 @@ def pdf(lines, name, *, letter=False, inline=False, thermal=False):
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     ]
     pages = []
-    for chunk in chunks:
+    for number, chunk in enumerate(chunks, 1):
         page = len(objects) + 1
         pages.append(f"{page} 0 R")
         if thermal:
             stream = ["BT /F1 9 Tf 12 540 Td 15 TL"]
         else:
             stream = ["BT /F1 10 Tf 40 750 Td 18 TL" if letter else "BT /F1 10 Tf 40 796 Td 18 TL"]
+        if report_header:
+            chunk = [*report_header, f"Página {number} de {len(chunks)}", *chunk]
         for line in chunk:
             clean = (
                 str(line)
@@ -83,7 +87,7 @@ def csv_export(headers, rows, name):
     return attachment(data.getvalue().encode("utf-8-sig"), "text/csv", name + ".csv")
 
 
-def xlsx_export(headers, rows, name):
+def xlsx_export(headers, rows, name, *, typed=False):
     spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     package = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -111,18 +115,28 @@ def xlsx_export(headers, rows, name):
                 "".join(char for char in safe_cell(value) if ord(char) >= 32 or char in "\t\n\r")
             )
 
+        def cell(value):
+            if typed and type(value) is int:
+                return f'<c t="n"><v>{value}</v></c>'
+            return f'<c t="inlineStr"><is><t xml:space="preserve">{xml_text(value)}</t></is></c>'
+
         values = "".join(
-            "<row>"
-            + "".join(
-                f'<c t="inlineStr"><is><t xml:space="preserve">{xml_text(value)}</t></is></c>'
-                for value in row
-            )
-            + "</row>"
-            for row in [headers, *rows]
+            "<row>" + "".join(cell(value) for value in row) + "</row>" for row in [headers, *rows]
+        )
+        width = len(headers)
+        column, suffix = width, ""
+        while column:
+            column, index = divmod(column - 1, 26)
+            suffix = chr(ord("A") + index) + suffix
+        columns = (
+            f'<cols><col min="1" max="{width}" width="23" customWidth="1"/></cols>' if typed else ""
+        )
+        filters = (
+            f'<autoFilter ref="A1:{suffix}{len(rows) + 1}"/>' if typed and suffix and rows else ""
         )
         z.writestr(
             "xl/sheet.xml",
-            f'<worksheet xmlns="{spreadsheet}"><sheetData>{values}</sheetData></worksheet>',
+            f'<worksheet xmlns="{spreadsheet}">{columns}<sheetData>{values}</sheetData>{filters}</worksheet>',
         )
     return attachment(
         data.getvalue(),
