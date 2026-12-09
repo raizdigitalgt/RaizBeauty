@@ -51,6 +51,11 @@ def validate(db, ctx, model, body, previous=None):
     elif model is m.Addon:
         distinct(body.branches)
         distinct(body.variant_codes)
+        distinct([(value.material_id, value.variant_code) for value in body.materials])
+        if body.materials:
+            require(db, ctx, "services.materials.manage")
+        for component in body.materials:
+            record(db, ctx.id, m.Material, component.material_id)
         for branch in body.branches:
             get_branch(db, ctx, branch)
     elif model is m.Category and body.image_id:

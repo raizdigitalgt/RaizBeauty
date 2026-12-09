@@ -92,6 +92,7 @@ class AddonInput(Item):
     max_quantity: int = Field(default=1, ge=1, le=30)
     branches: list[UUID] = Field(default_factory=list, max_length=100)
     variant_codes: list[Code] = Field(default_factory=list, max_length=50)
+    materials: list[MaterialLine] = Field(default_factory=list, max_length=100)
 
 
 class PackageService(Input):

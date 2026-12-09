@@ -71,6 +71,22 @@ PERMISSIONS["tenant.finance.compensation.approve"] = "advanced_finance"
 PERMISSIONS["tenant.financial_reports.export_advanced"] = "advanced_reports"
 PERMISSIONS["tenant.appointment_reports.export_advanced"] = "advanced_reports"
 PERMISSIONS["tenant.appointment_reports.consolidated"] = "consolidated_reports"
+PERMISSIONS.update(
+    {
+        f"tenant.inventory.{action}": "inventory"
+        for action in ("view configure open transfer count adjust fulfill reports").split()
+    }
+)
+PERMISSIONS.update(
+    {
+        "tenant.inventory.suppliers": "suppliers",
+        **{
+            f"tenant.inventory.{action}": "purchases"
+            for action in ("purchases", "approve", "receive")
+        },
+        "tenant.inventory.pay": "advanced_finance",
+    }
+)
 PERMISSIONS["tenant.appointments.communications.view"] = "appointments"
 PERMISSIONS["tenant.appointments.communications.resend"] = "appointments"
 BOOKING_PERMISSIONS = {

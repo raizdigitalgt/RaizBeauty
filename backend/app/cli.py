@@ -170,15 +170,17 @@ def main():
             "init-env",
             "restore-backup",
             "reconcile-finance",
+            "reconcile-inventory",
         ],
     )
     parser.add_argument("--id")
     parser.add_argument("--output")
     args = parser.parse_args()
-    if args.command == "reconcile-finance":
+    if args.command in {"reconcile-finance", "reconcile-inventory"}:
         import json
         from uuid import UUID
 
+        from app.modules.inventory.diagnostics import reconcile_inventory
         from app.modules.pos.reconciliation import reconcile_finance
 
         try:
@@ -188,7 +190,10 @@ def main():
         with Session(engine()) as db:
             if identifier and db.get(Tenant, identifier) is None:
                 parser.error("Negocio no encontrado.")
-            result = reconcile_finance(db, identifier)
+            check = (
+                reconcile_inventory if args.command == "reconcile-inventory" else reconcile_finance
+            )
+            result = check(db, identifier)
             print(json.dumps(result, ensure_ascii=False, indent=2))
         if result["issues"]:
             raise SystemExit(1)
@@ -252,6 +257,7 @@ def main():
         catalog(db)
         if args.command == "demo":
             from app.modules.appointments.demo import seed_demo_appointments
+            from app.modules.inventory.demo import seed_demo_inventory
             from app.modules.pos.demo import seed_demo_finance
 
             demo(db, password)
@@ -259,6 +265,7 @@ def main():
             seed_demo_operations(db)
             seed_demo_appointments(db)
             seed_demo_finance(db)
+            seed_demo_inventory(db)
             accounts = demo_accounts(db)
         if args.command == "create-superadmin":
             create_superadmin(db, email, username, name, password)

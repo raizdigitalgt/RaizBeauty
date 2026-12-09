@@ -540,6 +540,10 @@ def step_status(
             raise HTTPException(422, "Indica el motivo de cancelación.")
         release(db, a.Allocation.step_id == step.id)
     previous, step.status = step.status, target
+    if target == "COMPLETED":
+        from app.modules.inventory.fulfillment import appointment_completed
+
+        appointment_completed(db, ctx, request, row, step)
     row.version += 1
     log_event(
         db,

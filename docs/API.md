@@ -125,3 +125,50 @@ OpenAPI enumera cada verbo y esquema. Las estimaciones y los horarios se prepara
 Los cambios de horario se preparan con `POST /tenant/schedule-changes/preview` y se confirman con `POST /tenant/schedule-changes/apply`. El segundo endpoint recibe el mismo cuerpo y la huella devuelta en la vista previa. Los catálogos usan `/tenant/operational-catalogs/{tipo}` y el selector de clientes usa `/tenant/customers/options`.
 
 Para preparar una cita, el estimador detallado usa `POST /tenant/services/estimate-detail`. La consulta por intervalo usa `POST /tenant/availability/candidates` y los paquetes usan `/tenant/service-packages/{id}/estimate` y `/tenant/service-packages/{id}/availability`. [Motor de disponibilidad](MOTOR_DISPONIBILIDAD.md)
+
+## Operaciones de la Fase 6
+
+Swagger UI enumera estas operaciones en el grupo Inventario. Las transacciones que cambian datos usan `Idempotency-Key`. La exportación registra una auditoría de descarga. Los parámetros de moneda y cantidad usan unidades menores y milésimas respectivamente.
+
+| Método | Ruta |
+| --- | --- |
+| GET | `/api/v1/tenant/inventory/catalog` |
+| POST | `/api/v1/tenant/inventory/catalog/entries` |
+| POST | `/api/v1/tenant/inventory/catalog/items` |
+| GET, PUT | `/api/v1/tenant/inventory/settings/{branch_id}/alerts` |
+| GET, POST | `/api/v1/tenant/inventory/warehouses` |
+| GET, PUT | `/api/v1/tenant/inventory/openings/{branch_id}` |
+| POST | `/api/v1/tenant/inventory/openings/{branch_id}/confirm` |
+| GET | `/api/v1/tenant/inventory/stock` |
+| POST | `/api/v1/tenant/inventory/lots/{identifier}/status` |
+| GET | `/api/v1/tenant/inventory/kardex` |
+| POST | `/api/v1/tenant/inventory/reports/kardex.csv` |
+| GET | `/api/v1/tenant/inventory/documents` |
+| GET, POST | `/api/v1/tenant/inventory/suppliers` |
+| PUT | `/api/v1/tenant/inventory/suppliers/{identifier}/catalog` |
+| POST | `/api/v1/tenant/inventory/purchases` |
+| POST | `/api/v1/tenant/inventory/purchases/{identifier}/status/{action}` |
+| POST | `/api/v1/tenant/inventory/purchases/{identifier}/receipts` |
+| GET | `/api/v1/tenant/inventory/payables` |
+| POST | `/api/v1/tenant/inventory/payables/{identifier}/payments` |
+| POST | `/api/v1/tenant/inventory/transfers` |
+| POST | `/api/v1/tenant/inventory/transfers/{identifier}/dispatch` |
+| POST | `/api/v1/tenant/inventory/transfers/{identifier}/receipts` |
+| POST | `/api/v1/tenant/inventory/transfers/{identifier}/resolve` |
+| POST | `/api/v1/tenant/inventory/counts` |
+| POST | `/api/v1/tenant/inventory/counts/{identifier}/submit` |
+| POST | `/api/v1/tenant/inventory/counts/{identifier}/confirm` |
+| GET | `/api/v1/tenant/inventory/attachments/{kind}/{identifier}` |
+| GET | `/api/v1/tenant/inventory/sales/{sale_id}/status` |
+| POST | `/api/v1/tenant/inventory/sales/{sale_id}/lines/{identifier}/reserve` |
+| POST | `/api/v1/tenant/inventory/sales/{sale_id}/lines/{identifier}/release` |
+| POST | `/api/v1/tenant/inventory/sales/{sale_id}/lines/{identifier}/deliver` |
+| POST | `/api/v1/tenant/inventory/sales/{sale_id}/lines/{identifier}/perform` |
+| GET | `/api/v1/tenant/inventory/fulfillments` |
+| POST | `/api/v1/tenant/inventory/consumptions/{identifier}/record` |
+| POST | `/api/v1/tenant/inventory/sales/{sale_id}/lines/{identifier}/returns` |
+| GET | `/api/v1/tenant/inventory/reports/summary` |
+| GET | `/api/v1/tenant/inventory/reports/replenishment` |
+| GET | `/api/v1/tenant/inventory/documents/{identifier}/history` |
+| POST | `/api/v1/tenant/inventory/purchases/{identifier}/returns` |
+| POST | `/api/v1/tenant/inventory/purchases/{identifier}/supplier-credits` |

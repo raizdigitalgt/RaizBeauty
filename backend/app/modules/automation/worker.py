@@ -35,6 +35,7 @@ from app.modules.communications.service import (
     queue_tenant,
     send_configured,
 )
+from app.modules.inventory.automation import inventory_tick
 from app.modules.notifications.models import Notification
 from app.modules.notifications.service import recipients
 from app.modules.pos.service import sync_accounts
@@ -50,6 +51,8 @@ def provision(db):
         db.add(ScheduledJob(key="appointments", due_at=utcnow(), enabled=True))
     if not db.scalar(select(ScheduledJob.id).where(ScheduledJob.key == "sale_accounts")):
         db.add(ScheduledJob(key="sale_accounts", due_at=utcnow(), enabled=True))
+    if not db.scalar(select(ScheduledJob.id).where(ScheduledJob.key == "inventory")):
+        db.add(ScheduledJob(key="inventory", due_at=utcnow(), enabled=True))
 
 
 def dedup(db, job, key):
@@ -195,6 +198,9 @@ def run_job(db, job, now):
     elif job.key == "appointments":
         booking_tick(db, job, now, dedup)
         job.due_at = now + timedelta(minutes=1)
+    elif job.key == "inventory":
+        inventory_tick(db, job, now, dedup)
+        job.due_at = now + timedelta(minutes=5)
     elif job.key == "subscriptions":
         commercial_tick(db, job, now)
         job.due_at = now + timedelta(minutes=5)

@@ -16,3 +16,7 @@ Toda sucursal activa consume cupo. La segunda sucursal activa también requiere 
 
 Los límites de almacenamiento se muestran como condiciones comerciales. La aplicación del límite global de almacenamiento requiere medir recursos privados y queda pendiente.
 
+
+## Inventario
+
+`inventory` habilita inventario físico y sus informes. `purchases` habilita compra, aprobación y recepción. `suppliers` habilita proveedores. `advanced_finance` habilita cuentas por pagar. La exportación exige además `advanced_reports`. Los planes Profesional y Empresarial pueden incluir estas funciones en su versión contratada. La activación del catálogo se realiza con `python -m app.cli seed`.

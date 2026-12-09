@@ -332,9 +332,30 @@ export const tenantNav: Group[] = [
   {
     title: "Administración",
     items: [
-      { id: "inventario", label: "Inventario", icon: Boxes },
-      { id: "compras", label: "Compras", icon: PackageOpen },
-      { id: "proveedores", label: "Proveedores", icon: Store },
+      {
+        id: "inventario",
+        label: "Inventario",
+        icon: Boxes,
+        permission: "tenant.inventory.view",
+      },
+      {
+        id: "compras",
+        label: "Compras",
+        icon: PackageOpen,
+        permission: "tenant.inventory.purchases",
+      },
+      {
+        id: "proveedores",
+        label: "Proveedores",
+        icon: Store,
+        permission: "tenant.inventory.suppliers",
+      },
+      {
+        id: "cuentas-por-pagar",
+        label: "Cuentas por pagar",
+        icon: Wallet,
+        permission: "tenant.inventory.pay",
+      },
       {
         id: "caja",
         label: "Caja",

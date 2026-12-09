@@ -100,19 +100,34 @@ CASHIER = {
     "tenant.receipts.print",
     "tenant.customers.view",
     "tenant.tips.manage",
+    "tenant.inventory.fulfill",
+}
+STOCK = {
+    f"tenant.inventory.{action}"
+    for action in ("view", "purchases", "suppliers", "receive", "transfer", "count", "fulfill")
 }
 TENANT_ROLES = {
     "OWNER": ("Propietario", TENANT),
     "ADMIN": ("Administrador", TENANT),
-    "BRANCH_MANAGER": ("Gerente de sucursal", DASHBOARD | DESK | CASHIER | {"tenant.audit.view"}),
+    "BRANCH_MANAGER": (
+        "Gerente de sucursal",
+        DASHBOARD | DESK | CASHIER | STOCK | {"tenant.audit.view"},
+    ),
     "RECEPTIONIST": ("Recepcionista", DASHBOARD | DESK),
     "SPECIALIST": ("Especialista", DASHBOARD | OWN_AGENDA | {"tenant.commissions.view_own"}),
     "CASHIER": ("Cajero", DASHBOARD | CASHIER),
-    "INVENTORY_MANAGER": ("Responsable de inventario", DASHBOARD),
+    "INVENTORY_MANAGER": ("Responsable de inventario", DASHBOARD | STOCK),
     "ACCOUNTANT": (
         "Contador",
         DASHBOARD
-        | {"tenant.finance.view", "tenant.financial_reports.view", "tenant.receivables.view"},
+        | {
+            "tenant.finance.view",
+            "tenant.financial_reports.view",
+            "tenant.receivables.view",
+            "tenant.inventory.view",
+            "tenant.inventory.pay",
+            "tenant.inventory.reports",
+        },
     ),
     "CUSTOMER": ("Cliente", set()),
 }

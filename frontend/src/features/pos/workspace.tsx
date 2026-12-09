@@ -16,6 +16,7 @@ import { CreditCard, Plus, Search, ShoppingBag } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { FinanceDashboard, ReceivableAging } from "@/features/pos/insights";
+import { SaleInventory } from "@/features/inventory/sale";
 import {
   ApprovalQueue,
   CashHistory,
@@ -1736,6 +1737,16 @@ function SaleDetail({
       </p>
       {row.refunded_minor > 0 && (
         <p>Devuelto {amount(row.refunded_minor, row.currency)}</p>
+      )}
+      {me.permissions.includes("tenant.inventory.fulfill") && (
+        <SaleInventory
+          scope={scope}
+          sale={row.id}
+          lines={row.lines}
+          status={row.status}
+          currency={row.currency}
+          changed={changed}
+        />
       )}
       {row.available_deposits?.map((item) => (
         <p className="notice" key={item.id}>

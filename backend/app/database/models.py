@@ -6,6 +6,7 @@ from app.modules.backups import models as backups  # noqa: F401
 from app.modules.billing import models as billing  # noqa: F401
 from app.modules.commercial import models as commercial  # noqa: F401
 from app.modules.communications import models as communications  # noqa: F401
+from app.modules.inventory import models as inventory  # noqa: F401
 from app.modules.notifications import models as notifications  # noqa: F401
 from app.modules.operations import models as operations  # noqa: F401
 from app.modules.pos import models as pos  # noqa: F401

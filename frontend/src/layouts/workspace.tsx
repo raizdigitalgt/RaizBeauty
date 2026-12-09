@@ -49,6 +49,7 @@ import {
 import { OperationalDashboard } from "@/features/operations/dashboard";
 import { Agenda } from "@/features/appointments/agenda";
 import { FinancialWorkspace } from "@/features/pos/workspace";
+import { InventoryWorkspace } from "@/features/inventory/workspace";
 import {
   AppointmentReport,
   Waitlist,
@@ -416,6 +417,19 @@ function Shell({ me, area }: { me: Me; area: Area }) {
             <Waitlist key={scope} scope={scope} me={me} />
           ) : area === "tenant" && route === "reportes-citas" ? (
             <AppointmentReport key={scope} scope={scope} me={me} />
+          ) : area === "tenant" &&
+            [
+              "inventario",
+              "compras",
+              "proveedores",
+              "cuentas-por-pagar",
+            ].includes(route) ? (
+            <InventoryWorkspace
+              key={scope + route + me.branch_id}
+              scope={scope}
+              me={me}
+              route={route}
+            />
           ) : area === "tenant" &&
             [
               "pos",

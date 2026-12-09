@@ -103,3 +103,23 @@ erDiagram
 ```
 
 Las relaciones de raíz utilizan claves foráneas. Las variantes, componentes, turnos y asociaciones de configuración se modelan como listas JSON validadas dentro del registro principal. Antes de persistirlas, la API verifica las referencias y su pertenencia al tenant y a la sucursal.
+
+## Entidades de inventario
+
+`0016_inventory` incorpora `inventory_catalog_entries`, `inventory_items`, `inventory_warehouses`, `inventory_openings`, `inventory_lots`, `inventory_movements`, `inventory_documents`, `inventory_document_events`, `inventory_suppliers`, `inventory_payables`, `inventory_supplier_payments`, `inventory_reservations` e `inventory_fulfillments`.
+
+```mermaid
+erDiagram
+    PRODUCTS ||--o| INVENTORY_ITEMS : amplia
+    MATERIAL_CATALOG o|--o| INVENTORY_ITEMS : vincula
+    BRANCHES ||--o{ INVENTORY_WAREHOUSES : contiene
+    BRANCHES ||--o| INVENTORY_OPENINGS : confirma
+    INVENTORY_ITEMS ||--o{ INVENTORY_LOTS : identifica
+    INVENTORY_ITEMS ||--o{ INVENTORY_MOVEMENTS : registra
+    INVENTORY_WAREHOUSES ||--o{ INVENTORY_MOVEMENTS : ubica
+    INVENTORY_SUPPLIERS ||--o{ INVENTORY_DOCUMENTS : abastece
+    INVENTORY_DOCUMENTS ||--o{ INVENTORY_DOCUMENT_EVENTS : conserva
+    INVENTORY_DOCUMENT_EVENTS ||--o| INVENTORY_PAYABLES : origina
+    INVENTORY_PAYABLES ||--o{ INVENTORY_SUPPLIER_PAYMENTS : aplica
+    SALE_LINES o|--o| INVENTORY_RESERVATIONS : reserva
+```

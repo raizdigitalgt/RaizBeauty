@@ -25,3 +25,7 @@ La interfaz usa el inventario de permisos del servidor para decidir qué accione
 ## Permisos operativos
 
 `app/modules/operations/access.py` define permisos y claves de entitlement. Propietarios y administradores reciben los permisos nuevos al ejecutar el seed. Los roles restringidos requieren una asignación explícita. Exportación, fusión, observaciones sensibles, consentimientos y publicación tienen permisos independientes. Las operaciones globales de configuración se reservan a membresías con alcance completo del salón.
+
+## Inventario
+
+Los permisos `tenant.inventory.*` separan consultas, configuración, apertura, proveedores, compras, aprobación, recepción, pagos, transferencias, conteo, ajustes, cumplimiento y reportes. Propietario y administrador disponen de los permisos integrados sujetos a su contrato. Responsable de inventario y gerente operan dentro de su alcance. El cajero puede registrar entregas y el contador puede consultar inventario, acceder a cuentas por pagar y consultar reportes cuando su plan lo permite.

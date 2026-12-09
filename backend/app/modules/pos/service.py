@@ -353,6 +353,10 @@ def package_lines(db, ctx, branch, choice):
 
 
 def cart(db, ctx, sale, branch, body, *, approved=False):
+    from app.modules.inventory.fulfillment import frozen_lines
+
+    if frozen_lines(db, sale):
+        fail("La cuenta conserva las líneas que ya tienen una entrega o realización.")
     if sale.status not in {"OPEN", "PARTIALLY_PAID", "CREDIT"} or sale.refunded_minor:
         fail("La cuenta ya tiene operaciones financieras o está suspendida.")
     customer = str(body.customer_id) if body.customer_id else None

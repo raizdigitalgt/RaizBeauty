@@ -29,3 +29,5 @@ La Fase 4 incorpora agenda, transacciones de citas, retenciones públicas, antic
 La Fase 4.1 estabiliza ocupaciones solapadas, sincronización persistente, series, comunicaciones y reportes multisucursal. [Entrega de la Fase 4.1](FASE_4_1_ENTREGA.md)
 
 La Fase 5 incorpora cobro interno, caja, crédito, propinas, comisiones y comprobantes. [Entrega de la Fase 5](FASE_5_ENTREGA.md)
+
+La revisión `0016_inventory` incorpora el núcleo local de apertura, Kardex, compras, transferencias y costo realizado. La [entrega de la Fase 6](FASE_6_ENTREGA.md) recoge las verificaciones y los criterios pendientes. [Contrato técnico para la Fase 7](CONTRATO_TECNICO_FASE_7.md).

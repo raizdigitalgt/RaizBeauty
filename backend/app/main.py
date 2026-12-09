@@ -26,6 +26,11 @@ from app.modules.backups import router as backups
 from app.modules.billing import router as billing
 from app.modules.commercial import router as commercial
 from app.modules.communications import router as communications
+from app.modules.inventory import documents as inventory_documents  # noqa: F401
+from app.modules.inventory import fulfillment as inventory_fulfillment  # noqa: F401
+from app.modules.inventory import reports as inventory_reports  # noqa: F401
+from app.modules.inventory import router as inventory
+from app.modules.inventory import vendor_returns as inventory_vendor_returns  # noqa: F401
 from app.modules.notifications import router as notifications
 from app.modules.operations import appointments_prep as operation_prep  # noqa: F401
 from app.modules.operations import customers as operation_customers  # noqa: F401
@@ -187,6 +192,7 @@ def create_app():
         booking_public.router,
         agenda_realtime.router,
         pos.router,
+        inventory.router,
     ):
         application.include_router(router, prefix="/api/v1")
     return application

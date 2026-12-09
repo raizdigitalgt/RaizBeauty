@@ -101,3 +101,9 @@ La agenda se abre en `/app/agenda`. Actualiza a la migración 0009, ejecuta el s
 
 - [Entrega de la Fase 3](docs/FASE_3_ENTREGA.md) y [guía de disponibilidad](docs/HORARIOS_DISPONIBILIDAD.md)
 - [Entrega de la Fase 3.1](docs/FASE_3_1_ENTREGA.md) y [contrato técnico de agenda](docs/CONTRATO_TECNICO_FASE_4.md)
+
+## Inventario, compras y costos reales
+
+Desde `backend`, ejecuta `python -m alembic upgrade head` y `python -m app.cli seed`. La revisión `0016_inventory` prepara la base y el seed agrega permisos sin modificar las versiones de planes contratadas. En el salón encontrarás **Inventario**, **Compras**, **Proveedores** y **Cuentas por pagar** según el plan y el rol. El inventario empieza con una [apertura confirmada por sucursal](docs/APERTURA_INVENTARIO.md).
+
+`python -m app.cli demo` prepara inventario ficticio para Bella Studio cuando su contrato vigente permite las funciones. Glamour Nails continúa con el plan Básico. Para certificar datos antes o después de restaurar, ejecuta `python -m app.cli reconcile-finance` y `python -m app.cli reconcile-inventory`. Consulta [la entrega de la Fase 6](docs/FASE_6_ENTREGA.md).

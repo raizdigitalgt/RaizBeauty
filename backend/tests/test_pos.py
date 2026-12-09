@@ -377,7 +377,7 @@ def test_financial_restore_and_demo(client, tmp_path, monkeypatch):
             restore_isolated(db.get(BackupRecord, backup.json()["id"]), tmp_path / "restored")[
                 "revision"
             ]
-            == "0015"
+            == "0016_inventory"
         )
     copy = create_engine("sqlite:///" + (tmp_path / "restored" / "restored.sqlite3").as_posix())
     try:

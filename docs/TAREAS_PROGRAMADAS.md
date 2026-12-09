@@ -20,3 +20,9 @@ Las fechas de expiración de invitaciones se aplican al consultar y aceptar el e
 
 `--health` devuelve código 0 cuando el último ciclo automático exitoso sigue vigente. Los fallos de una tarea revierten su transacción interna, registran un resultado sanitizado y programan una nueva ejecución. Los trabajos restantes pueden continuar. `--once --force` ejecuta una pasada manual y no sustituye a un worker continuo para la comprobación de salud.
 
+
+## Inventario
+
+La tarea persistente `inventory` se ejecuta cada cinco minutos. Actualiza reservas vencidas, detecta mínimos y vencimientos por la fecha local y deduplica notificaciones mediante `job_executions`. La finalización de una cita guarda su receta y su resultado en la propia transacción con el paso de agenda. Los consumos pendientes se concilian desde Inventario.
+
+El endpoint `/api/v1/tenant/inventory/settings/{branch_id}/alerts` admite habilitación, días de preaviso de vencimiento, días entre avisos de mínimo y destinatarios autorizados en la sucursal. La expiración de reservas se procesa aunque estén desactivadas las alertas.

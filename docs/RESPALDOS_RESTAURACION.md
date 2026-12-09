@@ -28,3 +28,7 @@ El comando escribe `restored.sqlite3` y registra la verificación. La base activ
 
 Desde **Configuración → Mantenimiento** puede habilitarse un respaldo diario y fijarse su retención. La eliminación autorizada conserva metadatos y auditoría.
 
+
+## Inventario y restauración aislada
+
+El respaldo SQLite incluye las entidades de inventario y la revisión de Alembic. Tras restaurar en un directorio aislado, comprueba `PRAGMA integrity_check`, `PRAGMA foreign_key_check` y ejecuta los diagnósticos financieros y de inventario apuntando a la copia restaurada.
